@@ -15,6 +15,8 @@ import type { LoanState } from '../types';
 // ═══════════════════════════════════
 let dayInterval: number | null = null;
 let simInterval: number | null = null;
+let spawnInterval: number | null = null;
+let spawnCredit = 0; // Fractional visitors accumulated between spawn ticks
 let currentSpeed = 1;
 const SIM_FPS = 10;
 
@@ -289,7 +291,22 @@ function startLoops() {
     dayInterval = self.setInterval(() => {
       self.postMessage({ type: 'DAY_TICK' });
       simulateDayTick();
-    }, 1000 / currentSpeed);
+    }, CONSTANTS.DAY_DURATION_MS / currentSpeed);
+  }
+  if (spawnInterval === null) {
+    // Visitor spawning is decoupled from the day tick: it runs on a
+    // 1-real-second timer and accumulates fractional spawn credit, so a
+    // 60s game day no longer collapses inflow to a few visitors a minute.
+    // Credit is scaled by currentSpeed so inflow per game day is the same
+    // at x1/x2/x4 (speed fast-forwards the park, it doesn't starve it).
+    spawnInterval = self.setInterval(() => {
+      spawnCredit += (spawnRatePerMinute() / 60) * currentSpeed;
+      const count = Math.floor(spawnCredit);
+      if (count > 0) {
+        spawnCredit -= count;
+        spawnVisitors(count);
+      }
+    }, 1000);
   }
   if (simInterval === null) {
     simInterval = self.setInterval(() => {
@@ -319,8 +336,10 @@ function startLoops() {
 function stopLoops() {
   if (dayInterval !== null) self.clearInterval(dayInterval);
   if (simInterval !== null) self.clearInterval(simInterval);
+  if (spawnInterval !== null) self.clearInterval(spawnInterval);
   dayInterval = null;
   simInterval = null;
+  spawnInterval = null;
 }
 
 // ═══════════════════════════════════
@@ -328,7 +347,6 @@ function stopLoops() {
 // ═══════════════════════════════════
 function simulateDayTick() {
   currentDay++;
-  spawnVisitors();
   updateWeather();
   updateFacilityAging();
   checkAchievements();
@@ -356,12 +374,19 @@ function simulateDayTick() {
 // ═══════════════════════════════════
 // Visitor Spawning (PRD §5.2.6)
 // ═══════════════════════════════════
-function spawnVisitors() {
-  const vCount = Object.keys(visitors).length;
-  if (vCount >= CONSTANTS.VISITOR_HARD_CAP) return;
-
-  // Base rate = satisfaction × 0.5 per game minute
-  let spawnRate = (rating / 100) * 5;
+// Spawning is decoupled from the day tick and runs per real minute
+// (see startLoops). Base rate is (rating / 100) * 70 visitors/min, so:
+//   rating 50, sunny, paid $10: 35 * 1.2 * 0.92 ≈ 39/min
+//   rating 90, sunny, paid $10: 63 * 1.2 * 0.92 ≈ 70/min
+// With a ~3-6 min visitor lifetime that sustains roughly 120-230
+// visitors at rating 50 and 210-420 at rating 90, and reaches the
+// 1-star threshold (50 visitors) within the first few minutes at x1.
+// Ticket revenue stays sane: ~39/min * $10 ≈ $390 per game day at
+// rating 50, vs ~120/min the old 1s-day rate spawned at paid entry
+// (~$1,200/min in tickets alone).
+function spawnRatePerMinute(): number {
+  // Base rate scales with satisfaction
+  let spawnRate = (rating / 100) * 70;
 
   // Weather modifier
   spawnRate *= (CONSTANTS.WEATHER_VISITOR_MULT[weather] || 1.0);
@@ -372,11 +397,14 @@ function spawnVisitors() {
   }
 
   // Soft cap reduction
-  if (vCount >= CONSTANTS.VISITOR_SOFT_CAP) {
+  if (Object.keys(visitors).length >= CONSTANTS.VISITOR_SOFT_CAP) {
     spawnRate *= 0.5;
   }
 
-  const count = Math.floor(spawnRate);
+  return spawnRate;
+}
+
+function spawnVisitors(count: number) {
   for (let i = 0; i < count; i++) {
     if (Object.keys(visitors).length >= CONSTANTS.VISITOR_HARD_CAP) break;
     createVisitor();
