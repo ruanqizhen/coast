@@ -52,7 +52,7 @@ export function App() {
       },
       roads: pState.roads,
       facilities: pState.facilities,
-      staff: Object.values(pState.staff).map(s => ({ id: s.id, type: s.type, zone: s.patrolZone })),
+      staff: Object.values(pState.staff).map(s => ({ id: s.id, type: s.type, zone: s.patrolZone, pos: s.pos })),
       research: { monthlyBudget: gState.monthlyResearchBudget, accumulatedPoints: gState.researchPoints, unlocked: gState.unlockedTechs },
       visitors: Object.values(pState.visitors),
       economy: { loan: gState.loan, historicalData: gState.historicalData },
@@ -286,17 +286,58 @@ export function App() {
             nextWeather: data.nextWeather
          });
 
+         if (data.park.size) useGameState.setState({ gridSize: data.park.size });
+
+         // Saved staff are {id,type,zone,pos?}; the rest of the app
+         // expects full Staff objects. Storing the saved shape as-is
+         // left pos/patrolZone undefined and crashed rendering/sim.
+         const hydrateStaff = (s: any) => ({
+            id: s.id,
+            type: s.type,
+            pos: s.pos ?? {
+               x: (s.zone.x + s.zone.w / 2) * CONSTANTS.CELL_SIZE,
+               z: (s.zone.z + s.zone.h / 2) * CONSTANTS.CELL_SIZE,
+            },
+            targetPos: null,
+            targetInstanceId: null,
+            patrolZone: s.zone,
+            energy: 100,
+            restingUntil: 0,
+            lastInspectionTime: Date.now(),
+         });
+         // Visitors saved mid-ride/queue/eating have no live timers
+         // after a load and would stay stuck in that state forever.
+         const hydrateVisitor = (v: any) => (
+            ['riding', 'eating', 'vomiting', 'queuing'].includes(v.state)
+               ? { ...v, state: 'idle', targetFacilityId: null, targetPos: null, path: [], pathIndex: 0 }
+               : v
+         );
+
          // Hydrate useParkState
          useParkState.setState({
             roads: data.roads,
             facilities: data.facilities,
-            visitors: data.visitors.reduce((acc: any, v: any) => ({ ...acc, [v.id]: v }), {}),
-            staff: data.staff.reduce((acc: any, s: any) => ({ ...acc, [s.id]: s }), {})
+            visitors: data.visitors.reduce((acc: any, v: any) => ({ ...acc, [v.id]: hydrateVisitor(v) }), {}),
+            staff: data.staff.reduce((acc: any, s: any) => ({ ...acc, [s.id]: hydrateStaff(s) }), {}),
+            vomitPoints: {},
+            trashPoints: {},
+            selectedFacilityId: null,
+            selectedVisitorId: null,
          });
 
          // Send strict LOAD_STATE event to Web Worker
          if (workerRef.current) {
              workerRef.current.postMessage({ type: 'LOAD_STATE', payload: data });
+             // Roads were never re-synced after a load, so the worker
+             // kept pathfinding on the previous park's road grid.
+             const gridSize = data.park.size || CONSTANTS.GRID_SIZE;
+             const flatGrid: (string | null)[][] = Array.from({ length: gridSize }, () => Array(gridSize).fill(null));
+             for (const r of data.roads) {
+                 if (r.x >= 0 && r.z >= 0 && r.x < gridSize && r.z < gridSize) {
+                     flatGrid[r.x][r.z] = r.type;
+                 }
+             }
+             workerRef.current.postMessage({ type: 'SYNC_ROADS', payload: flatGrid });
          }
      };
      window.addEventListener('onGameLoaded', handleGameLoaded);
