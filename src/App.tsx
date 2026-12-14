@@ -105,7 +105,16 @@ export function App() {
           pState.setStaff(currentStaff);
         }
         pState.setVomitPoints(payload.vomitPoints);
+        if (payload.trashPoints) pState.setTrashPoints(payload.trashPoints);
         gState.setVisitorsCount(Object.keys(useParkState.getState().visitors).length);
+      } else if (type === 'FACILITY_STATS') {
+        const stats = new Map((payload as any[]).map((f: any) => [f.instanceId, f]));
+        useParkState.setState(state => ({
+          facilities: state.facilities.map(f => {
+            const st = stats.get(f.instanceId);
+            return st ? { ...f, age: st.age, totalRides: st.totalRides, durability: st.durability } : f;
+          })
+        }));
       } else if (type === 'WEATHER_UPDATE') {
         gState.setWeather(payload.current, payload.next);
         // Rain sounds

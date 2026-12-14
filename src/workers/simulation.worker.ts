@@ -18,6 +18,9 @@ let simInterval: number | null = null;
 let spawnInterval: number | null = null;
 let spawnCredit = 0; // Fractional visitors accumulated between spawn ticks
 let currentSpeed = 1;
+let paused = false;
+let pauseStartedAt = 0;
+let simFrameCount = 0;
 const SIM_FPS = 10;
 
 let visitors: Record<string, Visitor> = {};
@@ -61,8 +64,18 @@ let visitorTimeouts: Record<string, number[]> = {};
 let removedVisitors: string[] = [];
 let newVisitorIds: Set<string> = new Set();
 
+// setTimeout callbacks must not complete while the game is paused:
+// STOP only clears the intervals, so ride/queue/repair timers would
+// otherwise finish behind the pause. Re-check until unpaused.
+function scheduleSimTimeout(fn: () => void, ms: number): number {
+  return self.setTimeout(() => {
+    if (paused) { scheduleSimTimeout(fn, 250); return; }
+    fn();
+  }, ms);
+}
+
 function addVisitorTimeout(vId: string, ms: number, fn: () => void) {
-  const timeoutId = self.setTimeout(() => {
+  const timeoutId = scheduleSimTimeout(() => {
     fn();
     if (visitorTimeouts[vId]) {
       visitorTimeouts[vId] = visitorTimeouts[vId].filter(id => id !== timeoutId);
@@ -188,13 +201,16 @@ self.onmessage = (e) => {
 
   switch (type) {
     case 'START':
+      resumeFromPause();
       startLoops(); break;
     case 'STOP':
+      if (!paused) { paused = true; pauseStartedAt = Date.now(); }
       stopLoops(); break;
     case 'SET_SPEED':
       currentSpeed = payload.speed;
       stopLoops();
-      if (currentSpeed > 0) startLoops();
+      if (currentSpeed > 0) { resumeFromPause(); startLoops(); }
+      else if (!paused) { paused = true; pauseStartedAt = Date.now(); }
       break;
     case 'LOAD_STATE': {
       // Reset per-session state so a loaded park does not inherit the
@@ -269,13 +285,22 @@ self.onmessage = (e) => {
       }
       break;
     }
-    case 'SYNC_FACILITIES':
+    case 'SYNC_FACILITIES': {
+      // age/totalRides are incremented only in the worker; the main
+      // thread's copies are stale, so a plain replace would reset them
+      // on every placement/price change.
+      const prevStats = new Map(facilities.map(f => [f.instanceId, f]));
       facilities = payload;
+      for (const f of facilities) {
+        const prev = prevStats.get(f.instanceId);
+        if (prev) { f.age = prev.age; f.totalRides = prev.totalRides; }
+      }
       // Ensure durability field exists on loaded facilities
       for (const f of facilities) {
         if (f.durability === undefined) f.durability = 100;
       }
       break;
+    }
     case 'SYNC_ROADS':
       roadGrid = payload;
       weightGrid = buildWeightGrid(roadGrid, false);
@@ -339,6 +364,24 @@ self.onmessage = (e) => {
 // ═══════════════════════════════════
 // Loops
 // ═══════════════════════════════════
+// Wall-clock timestamps (queue patience, entertainer rest, mechanic
+// inspection, visitor decision) must not age during a pause, or every
+// queued visitor abandons the queue the moment the game resumes.
+function resumeFromPause() {
+  if (!paused) return;
+  const shift = Date.now() - pauseStartedAt;
+  paused = false;
+  if (shift <= 0) return;
+  for (const v of Object.values(visitors)) {
+    if (v.queueStartTime) v.queueStartTime += shift;
+    if (v.lastDecisionTime) v.lastDecisionTime += shift;
+  }
+  for (const s of Object.values(staff)) {
+    if (s.restingUntil) s.restingUntil += shift;
+    if (s.lastInspectionTime) s.lastInspectionTime += shift;
+  }
+}
+
 function startLoops() {
   if (dayInterval === null) {
     dayInterval = self.setInterval(() => {
@@ -363,8 +406,15 @@ function startLoops() {
   }
   if (simInterval === null) {
     simInterval = self.setInterval(() => {
+      simFrameCount++;
       const dirtyVisitors: Record<string, Visitor> = {};
       simulateFrame(dirtyVisitors);
+      // Delta sync only marks visitors whose position/state changed, so
+      // needs/satisfaction/money of stationary (queuing/riding/eating)
+      // visitors go stale in the UI. Full-sync once a second.
+      if (simFrameCount % SIM_FPS === 0) {
+        for (const id in visitors) dirtyVisitors[id] = visitors[id];
+      }
       // Mark newly created visitors as dirty
       for (const nvId of newVisitorIds) {
         if (visitors[nvId]) dirtyVisitors[nvId] = visitors[nvId];
@@ -375,6 +425,9 @@ function startLoops() {
         type: 'SIM_UPDATE',
         payload: {
           visitors: Object.keys(dirtyVisitors).length > 0 ? dirtyVisitors : undefined,
+          // Staff were never sent, so hired staff never appeared in the
+          // main-thread state: invisible, and missing from saves.
+          staff,
           vomitPoints,
           trashPoints,
           removedVisitors: removedVisitors.length > 0 ? [...removedVisitors] : undefined,
@@ -409,6 +462,10 @@ function simulateDayTick() {
   updateStarRating();
   generateTrash();
   updateSceneryDecay();
+  // Keep the main thread's age/totalRides (info card) current.
+  self.postMessage({ type: 'FACILITY_STATS', payload: facilities.map(f => ({
+    instanceId: f.instanceId, age: f.age, totalRides: f.totalRides, durability: f.durability,
+  })) });
 
   // Monthly settlement
   if (currentDay % CONSTANTS.DAYS_PER_MONTH === 0) {
@@ -659,7 +716,7 @@ function generateTrash() {
 // ═══════════════════════════════════
 function updateSatisfaction() {
   const vs = Object.values(visitors);
-  if (vs.length === 0) { rating = 50; return; }
+  if (vs.length === 0) { rating = 50; self.postMessage({ type: 'RATING_UPDATE', payload: rating }); return; }
 
   // 1. Experience score (avg fun / rides)
   let totalFun = 0;
@@ -1243,7 +1300,7 @@ function arriveAtTarget(v: Visitor) {
 
     // Process ride after simulated queue wait
     const waitMs = Math.min(queueLen * 2000, 10000);
-    setTimeout(() => {
+    scheduleSimTimeout(() => {
       if (!visitors[v.id] || visitors[v.id].state !== 'queuing') return;
 
       const currentFac = facilities.find(f => f.instanceId === v.targetFacilityId);
@@ -1520,7 +1577,7 @@ function handleStaffArrival(s: Staff) {
         const actualRepairTime = unlockedTechs.includes('service_2') ? 8000 : baseRepairTime; // Medical/Service upgrade helps toolkit
         
         const targetId = s.targetInstanceId;
-        setTimeout(() => {
+        scheduleSimTimeout(() => {
           const f = facilities.find(ff => ff.instanceId === targetId);
           if (!f) return; // Facility was removed while repairing
           if (f) {
