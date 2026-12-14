@@ -40,6 +40,7 @@ let loan: LoanState = createDefaultLoan();
 let monthRevenue = 0;
 let visitorPeak = 0;
 let unlockedTechs: string[] = [];
+let gridSize = CONSTANTS.GRID_SIZE;
 
 // Satisfaction components
 let satExperience = 50;
@@ -205,6 +206,7 @@ self.onmessage = (e) => {
       stars = payload.park?.stars || 0;
       currentDay = payload.park?.date?.day || 1;
       currentMonth = payload.park?.date?.month || 1;
+      gridSize = payload.park?.size || CONSTANTS.GRID_SIZE;
       unlockedTechs = payload.research?.unlocked || [];
       loan = payload.economy?.loan || createDefaultLoan();
       ticketMode = payload.park?.settings?.ticketMode || 'free';
@@ -236,6 +238,7 @@ self.onmessage = (e) => {
       if (payload.day !== undefined) currentDay = payload.day;
       if (payload.month !== undefined) currentMonth = payload.month;
       if (payload.unlockedTechs !== undefined) unlockedTechs = payload.unlockedTechs;
+      if (payload.gridSize !== undefined) gridSize = payload.gridSize;
       break;
     case 'SPAWN_STAFF': {
       const sId = `staff_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
@@ -420,7 +423,7 @@ function createVisitor() {
   const isVIP = Math.random() < 0.02;
 
   // Park entrance is at the bottom center of the grid
-  const gridCenter = (CONSTANTS.GRID_SIZE / 2) * CONSTANTS.CELL_SIZE;
+  const gridCenter = (gridSize / 2) * CONSTANTS.CELL_SIZE;
   // Add slight random spread so visitors don't stack exactly
   const entranceX = gridCenter + (Math.random() - 0.5) * CONSTANTS.CELL_SIZE * 4;
   const entranceZ = 2 + Math.random() * CONSTANTS.CELL_SIZE;
@@ -904,8 +907,8 @@ function simulateVisitors(dt: number, dirtyVisitors?: Record<string, Visitor>) {
         break;
 
       case 'leaving': {
-        const gridSize = roadGrid.length || CONSTANTS.GRID_SIZE;
-        const entrance = { x: (gridSize / 2) * CONSTANTS.CELL_SIZE, z: 2 };
+        const gridSizeCells = Math.max(gridSize, roadGrid.length);
+        const entrance = { x: (gridSizeCells / 2) * CONSTANTS.CELL_SIZE, z: 2 };
         const dx = entrance.x - v.pos.x;
         const dz = entrance.z - v.pos.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
@@ -1108,10 +1111,10 @@ function setVisitorTarget(v: Visitor, fac: PlacedFacility) {
 }
 
 function randomWander(v: Visitor) {
-  const gridSize = roadGrid.length || CONSTANTS.GRID_SIZE;
+  const gridSizeCells = Math.max(gridSize, roadGrid.length);
   v.targetPos = {
-    x: Math.max(2, Math.min(gridSize * CONSTANTS.CELL_SIZE - 2, v.pos.x + (Math.random() - 0.5) * 20)),
-    z: Math.max(2, Math.min(gridSize * CONSTANTS.CELL_SIZE - 2, v.pos.z + (Math.random() - 0.5) * 20)),
+    x: Math.max(2, Math.min(gridSizeCells * CONSTANTS.CELL_SIZE - 2, v.pos.x + (Math.random() - 0.5) * 20)),
+    z: Math.max(2, Math.min(gridSizeCells * CONSTANTS.CELL_SIZE - 2, v.pos.z + (Math.random() - 0.5) * 20)),
   };
   v.targetFacilityId = null;
   v.path = [];

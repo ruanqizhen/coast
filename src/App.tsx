@@ -121,7 +121,7 @@ export function App() {
       } else if (type === 'ECONOMY_UPDATE') {
         gState.addMoney(payload.amount);
         if (payload.amount > 0 && payload.reason) {
-          const center = CONSTANTS.GRID_SIZE / 2 * CONSTANTS.CELL_SIZE;
+          const center = useGameState.getState().gridSize / 2 * CONSTANTS.CELL_SIZE;
           window.dispatchEvent(new CustomEvent('onIncomePopup', { detail: { amount: payload.amount, x: center, z: center } }));
         }
       } else if (type === 'FACILITY_BREAKDOWN') {
@@ -348,15 +348,16 @@ export function App() {
   const month = useGameState(state => state.month);
   const unlockedTechs = useGameState(state => state.unlockedTechs);
   const stars = useGameState(state => state.stars);
+  const gridSize = useGameState(state => state.gridSize);
 
   useEffect(() => {
     if (workerRef.current) {
       workerRef.current.postMessage({
         type: 'SYNC_SETTINGS',
-        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars }
+        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars, gridSize }
       });
     }
-  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars]);
+  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars, gridSize]);
 
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
