@@ -15,6 +15,10 @@ export const FacilityInfoCard: React.FC = () => {
   const selectFacility = useParkState(state => state.selectFacility);
   const updateFacility = useParkState(state => state.updateFacility);
   const removeFacility = useParkState(state => state.removeFacility);
+  // Hooks must run before any early return, or selecting/deselecting
+  // a facility changes the hook count and React crashes the card.
+  const [editingName, setEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState('');
 
   if (!selectedFacilityId) return null;
   const facility = facilities.find(f => f.instanceId === selectedFacilityId);
@@ -54,8 +58,6 @@ export const FacilityInfoCard: React.FC = () => {
     window.dispatchEvent(new CustomEvent('onFacilityUpdate', { detail: { id: facility.instanceId, breakdown: false } }));
   };
 
-  const [editingName, setEditingName] = useState(false);
-  const [nameInput, setNameInput] = useState(facility.customName || def.name);
   const displayName = facility.customName || def.name;
 
   const handleRename = () => {

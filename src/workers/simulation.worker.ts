@@ -258,9 +258,14 @@ self.onmessage = (e) => {
       break;
     }
     case 'REMOVE_FACILITY': {
+      const target = facilities.find(f => f.instanceId === payload.id);
+      // Was facilities.find(...)! — a second demolish of the same id
+      // (or an id the worker never had) crashed the worker, and a
+      // refund must only be paid once, for a facility that exists.
+      if (!target) break;
       const refund = calcDemolishRefund(
-        facilities.find(f => f.instanceId === payload.id)!,
-        currentDay
+        target,
+        (currentMonth - 1) * CONSTANTS.DAYS_PER_MONTH + currentDay
       );
       facilities = facilities.filter(f => f.instanceId !== payload.id);
       self.postMessage({ type: 'ECONOMY_UPDATE', payload: { type: 'INCOME', amount: refund, reason: 'demolish' } });

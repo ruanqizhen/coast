@@ -81,8 +81,9 @@ export class FacilityManager {
         return;
     }
 
-    const w = def.sizeX * CONSTANTS.CELL_SIZE;
-    const h = def.sizeZ * CONSTANTS.CELL_SIZE;
+    const rotated = facility.rotation === 90 || facility.rotation === 270;
+    const w = (rotated ? def.sizeZ : def.sizeX) * CONSTANTS.CELL_SIZE;
+    const h = (rotated ? def.sizeX : def.sizeZ) * CONSTANTS.CELL_SIZE;
     const posX = (facility.x * CONSTANTS.CELL_SIZE) + w / 2;
     const posZ = (facility.z * CONSTANTS.CELL_SIZE) + h / 2;
 
@@ -95,7 +96,7 @@ export class FacilityManager {
         else this.createSceneryMesh(facility.typeId, def, root);
         
         root.position = new Vector3(posX, 0, posZ);
-        root.rotation.y = facility.rotation || 0;
+        root.rotation.y = ((facility.rotation || 0) * Math.PI) / 180;
         this.meshes.set(facility.instanceId, root);
         this.startFacilityAnimations(facility.typeId, root);
         return;
@@ -135,7 +136,7 @@ export class FacilityManager {
     if (template) {
         const instance = template.createInstance(facility.instanceId);
         instance.position = new Vector3(posX, 0, posZ);
-        instance.rotation.y = facility.rotation || 0;
+        instance.rotation.y = ((facility.rotation || 0) * Math.PI) / 180;
         
         if (this.shadowGen) {
             this.shadowGen.addShadowCaster(instance, true);
