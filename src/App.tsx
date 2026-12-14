@@ -348,15 +348,16 @@ export function App() {
   const month = useGameState(state => state.month);
   const unlockedTechs = useGameState(state => state.unlockedTechs);
   const stars = useGameState(state => state.stars);
+  const money = useGameState(state => state.money);
 
   useEffect(() => {
     if (workerRef.current) {
       workerRef.current.postMessage({
         type: 'SYNC_SETTINGS',
-        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars }
+        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars, money }
       });
     }
-  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars]);
+  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars, money]);
 
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>

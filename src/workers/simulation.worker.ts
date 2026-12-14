@@ -40,6 +40,15 @@ let loan: LoanState = createDefaultLoan();
 let monthRevenue = 0;
 let visitorPeak = 0;
 let unlockedTechs: string[] = [];
+let currentMoney = 0;
+// Absolute day count. currentDay is day-of-month (1-30): SYNC_SETTINGS
+// overwrites it from the main thread every day, so it can never reach
+// 100 or a scenario deadline of 60/90/120 days.
+let totalDaysElapsed = 1;
+let scenarioStartDay = 1;
+let scenarioExpired = false;
+let hadLoan = false;
+let firstProfitAchieved = false;
 
 // Satisfaction components
 let satExperience = 50;
@@ -142,10 +151,25 @@ let achievements: Record<string, boolean> = {};
 
 function checkScenarioWin() {
   if (!activeScenario) return;
-  const vCount = Object.keys(visitors).length;
   const sc = activeScenario;
-  if (stars >= sc.winStars && vCount >= sc.winVisitors) {
-    if (sc.winDay && currentDay > sc.winDay) return;
+  // Sandbox mode has winStars/winVisitors 0: without this guard it
+  // "won" on the first day tick.
+  if (sc.winStars <= 0 && sc.winVisitors <= 0 && !sc.winMoney) return;
+  if (sc.winDay && totalDaysElapsed - scenarioStartDay + 1 > sc.winDay) {
+    if (!scenarioExpired) {
+      scenarioExpired = true;
+      self.postMessage({ type: 'MESSAGE', payload: {
+        id: `msg_scenario_expired_${Date.now()}`,
+        text: '⏰ 场景时限已到，目标未达成（可继续自由经营）',
+        priority: 'warning', timestamp: Date.now(),
+      }});
+    }
+    return;
+  }
+  const vCount = Object.keys(visitors).length;
+  // winMoney was displayed in ScenarioSelect but never checked.
+  if (stars >= sc.winStars && vCount >= sc.winVisitors &&
+      (!sc.winMoney || currentMoney >= sc.winMoney)) {
     self.postMessage({ type: 'SCENARIO_WIN', payload: { id: 'scenario_win' } });
     activeScenario = null; // Only fire once
   }
@@ -153,15 +177,20 @@ function checkScenarioWin() {
 
 function checkAchievements() {
   const vCount = Object.keys(visitors).length;
+  if (loan.principal > 0) hadLoan = true;
   const checks: Record<string, () => boolean> = {
-    first_profit: () => monthRevenue > 0,
+    // Was monthRevenue > 0: fired on the first ticket sale, although
+    // the achievement is "首次月盈利" (first profitable month). Now set
+    // by doMonthlySettlement when a month actually ends in profit.
+    first_profit: () => firstProfitAchieved,
     visitors_100: () => vCount >= 100,
     visitors_500: () => vCount >= 500,
     build_coaster: () => facilities.some(f => f.typeId === 'coaster_basic' || f.typeId === 'launch_coaster'),
     star_3: () => stars >= 3,
     star_5: () => stars >= 5,
-    loan_free: () => loan.principal <= 0,
-    day_100: () => currentDay >= 100,
+    // Was principal <= 0: fired on the first day tick for free.
+    loan_free: () => hadLoan && loan.principal <= 0,
+    day_100: () => totalDaysElapsed >= 100,
   };
   for (const [id, check] of Object.entries(checks)) {
     if (!achievements[id] && check()) {
@@ -205,6 +234,8 @@ self.onmessage = (e) => {
       stars = payload.park?.stars || 0;
       currentDay = payload.park?.date?.day || 1;
       currentMonth = payload.park?.date?.month || 1;
+      totalDaysElapsed = (currentMonth - 1) * CONSTANTS.DAYS_PER_MONTH + currentDay;
+      scenarioStartDay = totalDaysElapsed;
       unlockedTechs = payload.research?.unlocked || [];
       loan = payload.economy?.loan || createDefaultLoan();
       ticketMode = payload.park?.settings?.ticketMode || 'free';
@@ -229,6 +260,11 @@ self.onmessage = (e) => {
       break;
     case 'SET_SCENARIO':
       activeScenario = payload;
+      scenarioStartDay = totalDaysElapsed;
+      scenarioExpired = false;
+      achievements = {};
+      hadLoan = false;
+      firstProfitAchieved = false;
       break;
     case 'SYNC_SETTINGS':
       if (payload.ticketMode !== undefined) ticketMode = payload.ticketMode;
@@ -236,6 +272,8 @@ self.onmessage = (e) => {
       if (payload.day !== undefined) currentDay = payload.day;
       if (payload.month !== undefined) currentMonth = payload.month;
       if (payload.unlockedTechs !== undefined) unlockedTechs = payload.unlockedTechs;
+      if (payload.money !== undefined) currentMoney = payload.money;
+      if (payload.stars !== undefined) stars = payload.stars;
       break;
     case 'SPAWN_STAFF': {
       const sId = `staff_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
@@ -347,6 +385,7 @@ function stopLoops() {
 // ═══════════════════════════════════
 function simulateDayTick() {
   currentDay++;
+  totalDaysElapsed++;
   updateWeather();
   updateFacilityAging();
   checkAchievements();
@@ -695,6 +734,7 @@ function doMonthlySettlement() {
   const settlement = calcMonthlySettlement(
     facilities, staffCounts, loan, 0, monthRevenue
   );
+  if (settlement.netIncome > 0) firstProfitAchieved = true;
 
   self.postMessage({ type: 'MONTH_SETTLEMENT', payload: {
     ...settlement,
