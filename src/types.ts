@@ -274,7 +274,7 @@ export interface SaveData {
   };
   roads: RoadTile[];
   facilities: PlacedFacility[];
-  staff: { id: string; type: StaffType; zone: StaffPatrolZone }[];
+  staff: { id: string; type: StaffType; zone: StaffPatrolZone; pos?: Position }[];
   research: {
     monthlyBudget: number;
     accumulatedPoints: number;

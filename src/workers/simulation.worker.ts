@@ -196,9 +196,48 @@ self.onmessage = (e) => {
       stopLoops();
       if (currentSpeed > 0) startLoops();
       break;
-    case 'LOAD_STATE':
-      visitors = payload.visitors ? payload.visitors.reduce((acc: any, v: any) => ({ ...acc, [v.id]: v }), {}) : {};
-      staff = payload.staff ? payload.staff.reduce((acc: any, s: any) => ({ ...acc, [s.id]: s }), {}) : {};
+    case 'LOAD_STATE': {
+      // Reset per-session state so a loaded park does not inherit the
+      // previous park's achievements, scenario, or dirty points.
+      achievements = {};
+      activeScenario = null;
+      vomitPoints = {};
+      trashPoints = {};
+      vandalismIncidents = {};
+      monthRevenue = 0;
+      visitorPeak = 0;
+      spawnCredit = 0;
+      for (const vId in visitorTimeouts) clearVisitorTimeouts(vId);
+      removedVisitors.length = 0;
+      newVisitorIds.clear();
+      // Visitors saved mid-ride/queue/eating have no live timers after
+      // a load and would stay stuck in that state forever.
+      visitors = payload.visitors ? payload.visitors.reduce((acc: any, v: any) => ({
+        ...acc,
+        [v.id]: ['riding', 'eating', 'vomiting', 'queuing'].includes(v.state)
+          ? { ...v, state: 'idle', targetFacilityId: null, targetPos: null, path: [], pathIndex: 0 }
+          : v,
+      }), {}) : {};
+      // Saved staff are {id,type,zone,pos?} (older saves have no pos).
+      // Storing that shape as-is left pos/patrolZone undefined and the
+      // next simulateStaff/rebuildSpatialIndex crashed the worker.
+      staff = payload.staff ? payload.staff.reduce((acc: any, s: any) => ({
+        ...acc,
+        [s.id]: {
+          id: s.id,
+          type: s.type,
+          pos: s.pos ?? {
+            x: (s.zone.x + s.zone.w / 2) * CONSTANTS.CELL_SIZE,
+            z: (s.zone.z + s.zone.h / 2) * CONSTANTS.CELL_SIZE,
+          },
+          targetPos: null,
+          targetInstanceId: null,
+          patrolZone: s.zone,
+          energy: 100,
+          restingUntil: 0,
+          lastInspectionTime: Date.now(),
+        },
+      }), {}) : {};
       weather = payload.weather || 'sunny';
       nextWeather = payload.nextWeather || 'cloudy';
       rating = payload.park?.rating || 50;
@@ -209,13 +248,27 @@ self.onmessage = (e) => {
       loan = payload.economy?.loan || createDefaultLoan();
       ticketMode = payload.park?.settings?.ticketMode || 'free';
       ticketPrice = payload.park?.settings?.ticketPrice || 0;
-      // Ensure durability on loaded facilities
-      if (payload.facilities) {
-        for (const f of payload.facilities) {
-          if (f.durability === undefined) f.durability = 100;
+      // Facilities were only durability-patched, never assigned; the
+      // worker kept simulating the previous park's facilities until
+      // the next SYNC_FACILITIES happened to fire.
+      facilities = payload.facilities ?? [];
+      for (const f of facilities) {
+        if (f.durability === undefined) f.durability = 100;
+      }
+      // Rebuild the road grid from the save (App also sends
+      // SYNC_ROADS; doing it here keeps LOAD_STATE self-contained).
+      {
+        const gridSize = payload.park?.size || CONSTANTS.GRID_SIZE;
+        roadGrid = Array.from({ length: gridSize }, () => Array(gridSize).fill(null));
+        for (const r of payload.roads ?? []) {
+          if (r.x >= 0 && r.z >= 0 && r.x < gridSize && r.z < gridSize) {
+            roadGrid[r.x][r.z] = r.type;
+          }
         }
+        weightGrid = buildWeightGrid(roadGrid, false);
       }
       break;
+    }
     case 'SYNC_FACILITIES':
       facilities = payload;
       // Ensure durability field exists on loaded facilities
