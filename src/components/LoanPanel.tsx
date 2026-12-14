@@ -22,7 +22,7 @@ export function LoanPanel({ onClose }: Props) {
 
   const handleBorrow = () => {
     if (!canBorrow) return;
-    addMoney(loanAmount);
+    addMoney(loanAmount, 'loan');
     setLoan({ ...loan, principal: loan.principal + loanAmount });
     useGameState.getState().addMessage({
       id: `msg_${Date.now()}`,
@@ -35,7 +35,7 @@ export function LoanPanel({ onClose }: Props) {
   const handleRepay = () => {
     const actual = Math.min(repayAmount, loan.principal, money);
     if (actual <= 0) return;
-    addMoney(-actual);
+    addMoney(-actual, 'loan_repay');
     setLoan({ ...loan, principal: loan.principal - actual });
     useGameState.getState().addMessage({
       id: `msg_${Date.now()}`,
