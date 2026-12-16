@@ -71,7 +71,7 @@ export function HUD() {
 
       {/* Weather with forecast tooltip */}
       <div className="glass-pill" style={{ color: weatherCfg.color, position: 'relative', cursor: 'default' }}
-           title={`今天: ${weatherCfg.label} | 明天: ${nextWeatherCfg.label}`}>
+           title={`当前: ${weatherCfg.label} | 下次天气: ${nextWeatherCfg.label}（每 5 天变化）`}>
         {weatherCfg.icon}
         <span style={{ fontSize: 11, marginLeft: 4 }}>{weatherCfg.label}</span>
         <span style={{ fontSize: 10, marginLeft: 4, opacity: 0.6, color: nextWeatherCfg.color }}>

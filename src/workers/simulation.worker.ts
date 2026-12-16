@@ -18,6 +18,9 @@ let simInterval: number | null = null;
 let spawnInterval: number | null = null;
 let spawnCredit = 0; // Fractional visitors accumulated between spawn ticks
 let currentSpeed = 1;
+let paused = false;
+let pauseStartedAt = 0;
+let simFrameCount = 0;
 const SIM_FPS = 10;
 
 let visitors: Record<string, Visitor> = {};
@@ -41,6 +44,15 @@ let monthRevenue = 0;
 let visitorPeak = 0;
 let unlockedTechs: string[] = [];
 let monthlyResearchBudget = 0;
+let currentMoney = 0;
+// Absolute day count. currentDay is day-of-month (1-30): SYNC_SETTINGS
+// overwrites it from the main thread every day, so it can never reach
+// 100 or a scenario deadline of 60/90/120 days.
+let totalDaysElapsed = 1;
+let scenarioStartDay = 1;
+let scenarioExpired = false;
+let hadLoan = false;
+let firstProfitAchieved = false;
 
 // Satisfaction components
 let satExperience = 50;
@@ -62,8 +74,18 @@ let visitorTimeouts: Record<string, number[]> = {};
 let removedVisitors: string[] = [];
 let newVisitorIds: Set<string> = new Set();
 
+// setTimeout callbacks must not complete while the game is paused:
+// STOP only clears the intervals, so ride/queue/repair timers would
+// otherwise finish behind the pause. Re-check until unpaused.
+function scheduleSimTimeout(fn: () => void, ms: number): number {
+  return self.setTimeout(() => {
+    if (paused) { scheduleSimTimeout(fn, 250); return; }
+    fn();
+  }, ms);
+}
+
 function addVisitorTimeout(vId: string, ms: number, fn: () => void) {
-  const timeoutId = self.setTimeout(() => {
+  const timeoutId = scheduleSimTimeout(() => {
     fn();
     if (visitorTimeouts[vId]) {
       visitorTimeouts[vId] = visitorTimeouts[vId].filter(id => id !== timeoutId);
@@ -143,10 +165,25 @@ let achievements: Record<string, boolean> = {};
 
 function checkScenarioWin() {
   if (!activeScenario) return;
-  const vCount = Object.keys(visitors).length;
   const sc = activeScenario;
-  if (stars >= sc.winStars && vCount >= sc.winVisitors) {
-    if (sc.winDay && currentDay > sc.winDay) return;
+  // Sandbox mode has winStars/winVisitors 0: without this guard it
+  // "won" on the first day tick.
+  if (sc.winStars <= 0 && sc.winVisitors <= 0 && !sc.winMoney) return;
+  if (sc.winDay && totalDaysElapsed - scenarioStartDay + 1 > sc.winDay) {
+    if (!scenarioExpired) {
+      scenarioExpired = true;
+      self.postMessage({ type: 'MESSAGE', payload: {
+        id: `msg_scenario_expired_${Date.now()}`,
+        text: '⏰ 场景时限已到，目标未达成（可继续自由经营）',
+        priority: 'warning', timestamp: Date.now(),
+      }});
+    }
+    return;
+  }
+  const vCount = Object.keys(visitors).length;
+  // winMoney was displayed in ScenarioSelect but never checked.
+  if (stars >= sc.winStars && vCount >= sc.winVisitors &&
+      (!sc.winMoney || currentMoney >= sc.winMoney)) {
     self.postMessage({ type: 'SCENARIO_WIN', payload: { id: 'scenario_win' } });
     activeScenario = null; // Only fire once
   }
@@ -154,15 +191,20 @@ function checkScenarioWin() {
 
 function checkAchievements() {
   const vCount = Object.keys(visitors).length;
+  if (loan.principal > 0) hadLoan = true;
   const checks: Record<string, () => boolean> = {
-    first_profit: () => monthRevenue > 0,
+    // Was monthRevenue > 0: fired on the first ticket sale, although
+    // the achievement is "首次月盈利" (first profitable month). Now set
+    // by doMonthlySettlement when a month actually ends in profit.
+    first_profit: () => firstProfitAchieved,
     visitors_100: () => vCount >= 100,
     visitors_500: () => vCount >= 500,
     build_coaster: () => facilities.some(f => f.typeId === 'coaster_basic' || f.typeId === 'launch_coaster'),
     star_3: () => stars >= 3,
     star_5: () => stars >= 5,
-    loan_free: () => loan.principal <= 0,
-    day_100: () => currentDay >= 100,
+    // Was principal <= 0: fired on the first day tick for free.
+    loan_free: () => hadLoan && loan.principal <= 0,
+    day_100: () => totalDaysElapsed >= 100,
   };
   for (const [id, check] of Object.entries(checks)) {
     if (!achievements[id] && check()) {
@@ -189,47 +231,119 @@ self.onmessage = (e) => {
 
   switch (type) {
     case 'START':
+      resumeFromPause();
       startLoops(); break;
     case 'STOP':
+      if (!paused) { paused = true; pauseStartedAt = Date.now(); }
       stopLoops(); break;
     case 'SET_SPEED':
       currentSpeed = payload.speed;
       stopLoops();
-      if (currentSpeed > 0) startLoops();
+      if (currentSpeed > 0) { resumeFromPause(); startLoops(); }
+      else if (!paused) { paused = true; pauseStartedAt = Date.now(); }
       break;
-    case 'LOAD_STATE':
-      visitors = payload.visitors ? payload.visitors.reduce((acc: any, v: any) => ({ ...acc, [v.id]: v }), {}) : {};
-      staff = payload.staff ? payload.staff.reduce((acc: any, s: any) => ({ ...acc, [s.id]: s }), {}) : {};
+    case 'LOAD_STATE': {
+      // Reset per-session state so a loaded park does not inherit the
+      // previous park's achievements, scenario, or dirty points.
+      achievements = {};
+      activeScenario = null;
+      vomitPoints = {};
+      trashPoints = {};
+      vandalismIncidents = {};
+      monthRevenue = 0;
+      visitorPeak = 0;
+      spawnCredit = 0;
+      for (const vId in visitorTimeouts) clearVisitorTimeouts(vId);
+      removedVisitors.length = 0;
+      newVisitorIds.clear();
+      // Visitors saved mid-ride/queue/eating have no live timers after
+      // a load and would stay stuck in that state forever.
+      visitors = payload.visitors ? payload.visitors.reduce((acc: any, v: any) => ({
+        ...acc,
+        [v.id]: ['riding', 'eating', 'vomiting', 'queuing'].includes(v.state)
+          ? { ...v, state: 'idle', targetFacilityId: null, targetPos: null, path: [], pathIndex: 0 }
+          : v,
+      }), {}) : {};
+      // Saved staff are {id,type,zone,pos?} (older saves have no pos).
+      // Storing that shape as-is left pos/patrolZone undefined and the
+      // next simulateStaff/rebuildSpatialIndex crashed the worker.
+      staff = payload.staff ? payload.staff.reduce((acc: any, s: any) => ({
+        ...acc,
+        [s.id]: {
+          id: s.id,
+          type: s.type,
+          pos: s.pos ?? {
+            x: (s.zone.x + s.zone.w / 2) * CONSTANTS.CELL_SIZE,
+            z: (s.zone.z + s.zone.h / 2) * CONSTANTS.CELL_SIZE,
+          },
+          targetPos: null,
+          targetInstanceId: null,
+          patrolZone: s.zone,
+          energy: 100,
+          restingUntil: 0,
+          lastInspectionTime: Date.now(),
+        },
+      }), {}) : {};
       weather = payload.weather || 'sunny';
       nextWeather = payload.nextWeather || 'cloudy';
       rating = payload.park?.rating || 50;
       stars = payload.park?.stars || 0;
       currentDay = payload.park?.date?.day || 1;
       currentMonth = payload.park?.date?.month || 1;
+      totalDaysElapsed = (currentMonth - 1) * CONSTANTS.DAYS_PER_MONTH + currentDay;
+      scenarioStartDay = totalDaysElapsed;
       unlockedTechs = payload.research?.unlocked || [];
       loan = payload.economy?.loan || createDefaultLoan();
       ticketMode = payload.park?.settings?.ticketMode || 'free';
       ticketPrice = payload.park?.settings?.ticketPrice || 0;
-      // Ensure durability on loaded facilities
-      if (payload.facilities) {
-        for (const f of payload.facilities) {
-          if (f.durability === undefined) f.durability = 100;
+      // Facilities were only durability-patched, never assigned; the
+      // worker kept simulating the previous park's facilities until
+      // the next SYNC_FACILITIES happened to fire.
+      facilities = payload.facilities ?? [];
+      for (const f of facilities) {
+        if (f.durability === undefined) f.durability = 100;
+      }
+      // Rebuild the road grid from the save (App also sends
+      // SYNC_ROADS; doing it here keeps LOAD_STATE self-contained).
+      {
+        const gridSize = payload.park?.size || CONSTANTS.GRID_SIZE;
+        roadGrid = Array.from({ length: gridSize }, () => Array(gridSize).fill(null));
+        for (const r of payload.roads ?? []) {
+          if (r.x >= 0 && r.z >= 0 && r.x < gridSize && r.z < gridSize) {
+            roadGrid[r.x][r.z] = r.type;
+          }
         }
+        weightGrid = buildWeightGrid(roadGrid, false);
       }
       break;
-    case 'SYNC_FACILITIES':
+    }
+    case 'SYNC_FACILITIES': {
+      // age/totalRides are incremented only in the worker; the main
+      // thread's copies are stale, so a plain replace would reset them
+      // on every placement/price change.
+      const prevStats = new Map(facilities.map(f => [f.instanceId, f]));
       facilities = payload;
+      for (const f of facilities) {
+        const prev = prevStats.get(f.instanceId);
+        if (prev) { f.age = prev.age; f.totalRides = prev.totalRides; }
+      }
       // Ensure durability field exists on loaded facilities
       for (const f of facilities) {
         if (f.durability === undefined) f.durability = 100;
       }
       break;
+    }
     case 'SYNC_ROADS':
       roadGrid = payload;
       weightGrid = buildWeightGrid(roadGrid, false);
       break;
     case 'SET_SCENARIO':
       activeScenario = payload;
+      scenarioStartDay = totalDaysElapsed;
+      scenarioExpired = false;
+      achievements = {};
+      hadLoan = false;
+      firstProfitAchieved = false;
       break;
     case 'SYNC_SETTINGS':
       if (payload.ticketMode !== undefined) ticketMode = payload.ticketMode;
@@ -241,6 +355,8 @@ self.onmessage = (e) => {
       // worker's copy stayed 0, so monthly interest was never charged.
       if (payload.loan !== undefined) loan = payload.loan;
       if (payload.monthlyResearchBudget !== undefined) monthlyResearchBudget = payload.monthlyResearchBudget;
+      if (payload.money !== undefined) currentMoney = payload.money;
+      if (payload.stars !== undefined) stars = payload.stars;
       break;
     case 'SPAWN_STAFF': {
       const sId = `staff_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
@@ -291,6 +407,24 @@ self.onmessage = (e) => {
 // ═══════════════════════════════════
 // Loops
 // ═══════════════════════════════════
+// Wall-clock timestamps (queue patience, entertainer rest, mechanic
+// inspection, visitor decision) must not age during a pause, or every
+// queued visitor abandons the queue the moment the game resumes.
+function resumeFromPause() {
+  if (!paused) return;
+  const shift = Date.now() - pauseStartedAt;
+  paused = false;
+  if (shift <= 0) return;
+  for (const v of Object.values(visitors)) {
+    if (v.queueStartTime) v.queueStartTime += shift;
+    if (v.lastDecisionTime) v.lastDecisionTime += shift;
+  }
+  for (const s of Object.values(staff)) {
+    if (s.restingUntil) s.restingUntil += shift;
+    if (s.lastInspectionTime) s.lastInspectionTime += shift;
+  }
+}
+
 function startLoops() {
   if (dayInterval === null) {
     dayInterval = self.setInterval(() => {
@@ -315,8 +449,15 @@ function startLoops() {
   }
   if (simInterval === null) {
     simInterval = self.setInterval(() => {
+      simFrameCount++;
       const dirtyVisitors: Record<string, Visitor> = {};
       simulateFrame(dirtyVisitors);
+      // Delta sync only marks visitors whose position/state changed, so
+      // needs/satisfaction/money of stationary (queuing/riding/eating)
+      // visitors go stale in the UI. Full-sync once a second.
+      if (simFrameCount % SIM_FPS === 0) {
+        for (const id in visitors) dirtyVisitors[id] = visitors[id];
+      }
       // Mark newly created visitors as dirty
       for (const nvId of newVisitorIds) {
         if (visitors[nvId]) dirtyVisitors[nvId] = visitors[nvId];
@@ -327,6 +468,9 @@ function startLoops() {
         type: 'SIM_UPDATE',
         payload: {
           visitors: Object.keys(dirtyVisitors).length > 0 ? dirtyVisitors : undefined,
+          // Staff were never sent, so hired staff never appeared in the
+          // main-thread state: invisible, and missing from saves.
+          staff,
           vomitPoints,
           trashPoints,
           removedVisitors: removedVisitors.length > 0 ? [...removedVisitors] : undefined,
@@ -352,6 +496,7 @@ function stopLoops() {
 // ═══════════════════════════════════
 function simulateDayTick() {
   currentDay++;
+  totalDaysElapsed++;
   updateWeather();
   updateFacilityAging();
   checkAchievements();
@@ -361,6 +506,10 @@ function simulateDayTick() {
   updateStarRating();
   generateTrash();
   updateSceneryDecay();
+  // Keep the main thread's age/totalRides (info card) current.
+  self.postMessage({ type: 'FACILITY_STATS', payload: facilities.map(f => ({
+    instanceId: f.instanceId, age: f.age, totalRides: f.totalRides, durability: f.durability,
+  })) });
 
   // Monthly settlement
   if (currentDay % CONSTANTS.DAYS_PER_MONTH === 0) {
@@ -611,7 +760,7 @@ function generateTrash() {
 // ═══════════════════════════════════
 function updateSatisfaction() {
   const vs = Object.values(visitors);
-  if (vs.length === 0) { rating = 50; return; }
+  if (vs.length === 0) { rating = 50; self.postMessage({ type: 'RATING_UPDATE', payload: rating }); return; }
 
   // 1. Experience score (avg fun / rides)
   let totalFun = 0;
@@ -704,6 +853,7 @@ function doMonthlySettlement() {
   const settlement = calcMonthlySettlement(
     facilities, staffCounts, loan, monthlyResearchBudget, monthRevenue
   );
+  if (settlement.netIncome > 0) firstProfitAchieved = true;
 
   self.postMessage({ type: 'MONTH_SETTLEMENT', payload: {
     ...settlement,
@@ -1203,7 +1353,7 @@ function arriveAtTarget(v: Visitor) {
 
     // Process ride after simulated queue wait
     const waitMs = Math.min(queueLen * 2000, 10000);
-    setTimeout(() => {
+    scheduleSimTimeout(() => {
       if (!visitors[v.id] || visitors[v.id].state !== 'queuing') return;
 
       const currentFac = facilities.find(f => f.instanceId === v.targetFacilityId);
@@ -1486,7 +1636,7 @@ function handleStaffArrival(s: Staff) {
         const actualRepairTime = unlockedTechs.includes('service_2') ? 8000 : baseRepairTime; // Medical/Service upgrade helps toolkit
         
         const targetId = s.targetInstanceId;
-        setTimeout(() => {
+        scheduleSimTimeout(() => {
           const f = facilities.find(ff => ff.instanceId === targetId);
           if (!f) return; // Facility was removed while repairing
           if (f) {
