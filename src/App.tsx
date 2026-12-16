@@ -128,7 +128,7 @@ export function App() {
       } else if (type === 'RATING_UPDATE') {
         gState.setRating(payload);
       } else if (type === 'ECONOMY_UPDATE') {
-        gState.addMoney(payload.amount);
+        gState.addMoney(payload.amount, payload.reason);
         if (payload.amount > 0 && payload.reason) {
           const center = CONSTANTS.GRID_SIZE / 2 * CONSTANTS.CELL_SIZE;
           window.dispatchEvent(new CustomEvent('onIncomePopup', { detail: { amount: payload.amount, x: center, z: center } }));
@@ -398,16 +398,18 @@ export function App() {
   const month = useGameState(state => state.month);
   const unlockedTechs = useGameState(state => state.unlockedTechs);
   const stars = useGameState(state => state.stars);
+  const loan = useGameState(state => state.loan);
+  const monthlyResearchBudget = useGameState(state => state.monthlyResearchBudget);
   const money = useGameState(state => state.money);
 
   useEffect(() => {
     if (workerRef.current) {
       workerRef.current.postMessage({
         type: 'SYNC_SETTINGS',
-        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars, money }
+        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars, loan, monthlyResearchBudget, money }
       });
     }
-  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars, money]);
+  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars, loan, monthlyResearchBudget, money]);
 
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
