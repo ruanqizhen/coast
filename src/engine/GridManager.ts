@@ -140,6 +140,54 @@ export class GridManager {
       return false;
   }
 
+  private footprint(sizeX: number, sizeZ: number, rotation: number) {
+    return (rotation === 90 || rotation === 270)
+      ? { sizeX: sizeZ, sizeZ: sizeX }
+      : { sizeX, sizeZ };
+  }
+
+  // Placement previously checked bounds only: facilities could be
+  // stacked on top of each other / on roads, and roads paved over
+  // facilities, all while the ghost showed green and money was taken.
+  private isPlacementValid(gridX: number, gridZ: number, state: ReturnType<typeof useParkState.getState>): boolean {
+    const selected = state.selectedFacilityToPlace;
+    if (!selected) return false;
+    if (gridX < 0 || gridZ < 0 || gridX >= CONSTANTS.GRID_SIZE || gridZ >= CONSTANTS.GRID_SIZE) return false;
+
+    const facilityCells = new Set<string>();
+    for (const fac of state.facilities) {
+      if (fac.trackPieces && fac.trackPieces.length > 0) {
+        for (const piece of fac.trackPieces) facilityCells.add(`${piece.x},${piece.z}`);
+        continue;
+      }
+      const fdef = FACILITIES[fac.typeId];
+      if (!fdef) continue;
+      const fp = this.footprint(fdef.sizeX, fdef.sizeZ, fac.rotation);
+      for (let x = fac.x; x < fac.x + fp.sizeX; x++)
+        for (let z = fac.z; z < fac.z + fp.sizeZ; z++)
+          facilityCells.add(`${x},${z}`);
+    }
+
+    if (state.placementCategory === 'road') {
+      if (facilityCells.has(`${gridX},${gridZ}`)) return false;
+      if (state.roads.some(r => r.x === gridX && r.z === gridZ)) return false;
+      return true;
+    }
+    if (state.placementCategory === 'staff') return true;
+
+    const def = FACILITIES[selected as keyof typeof FACILITIES];
+    if (!def) return false;
+    const fp = this.footprint(def.sizeX, def.sizeZ, state.placementRotation);
+    if (gridX + fp.sizeX > CONSTANTS.GRID_SIZE || gridZ + fp.sizeZ > CONSTANTS.GRID_SIZE) return false;
+    const roadCells = new Set(state.roads.map(r => `${r.x},${r.z}`));
+    for (let x = gridX; x < gridX + fp.sizeX; x++) {
+      for (let z = gridZ; z < gridZ + fp.sizeZ; z++) {
+        if (facilityCells.has(`${x},${z}`) || roadCells.has(`${x},${z}`)) return false;
+      }
+    }
+    return true;
+  }
+
   private setupInputs() {
     this.scene.onPointerObservable.add((pointerInfo) => {
       const state = useParkState.getState();
@@ -175,7 +223,7 @@ export class GridManager {
               const gridX = Math.floor(gp.x / CONSTANTS.CELL_SIZE);
               const gridZ = Math.floor(gp.z / CONSTANTS.CELL_SIZE);
               const key = `${gridX},${gridZ}`;
-              if (!this.roadDragCells.has(key)) {
+              if (!this.roadDragCells.has(key) && this.isPlacementValid(gridX, gridZ, state)) {
                 this.roadDragCells.add(key);
                 window.dispatchEvent(new CustomEvent('onRoadPlaced', {
                   detail: { type: state.selectedFacilityToPlace, x: gridX, z: gridZ }
@@ -223,7 +271,10 @@ export class GridManager {
           let sizeX = 1;
           let sizeZ = 1;
           const facDef = FACILITIES[state.selectedFacilityToPlace as keyof typeof FACILITIES];
-          if (facDef) { sizeX = facDef.sizeX; sizeZ = facDef.sizeZ; }
+          if (facDef) {
+            const fp = this.footprint(facDef.sizeX, facDef.sizeZ, state.placementRotation);
+            sizeX = fp.sizeX; sizeZ = fp.sizeZ;
+          }
 
           this.pointerBox.scaling.x = sizeX;
           this.pointerBox.scaling.z = sizeZ;
@@ -234,9 +285,7 @@ export class GridManager {
           );
           this.pointerBox.isVisible = true;
 
-          const isValid = gridX >= 0 && gridZ >= 0 &&
-            gridX + sizeX <= CONSTANTS.GRID_SIZE &&
-            gridZ + sizeZ <= CONSTANTS.GRID_SIZE;
+          const isValid = this.isPlacementValid(gridX, gridZ, state);
 
           const pm = this.pointerBox.material as PBRMaterial;
           pm.albedoColor = isValid ? new Color3(0, 1, 0) : new Color3(1, 0, 0);
@@ -248,7 +297,7 @@ export class GridManager {
           // Start road drag painting
           if (state.placementMode && state.placementCategory === 'road' && pointerInfo.event.button === 0) {
             const gp = getGroundPoint();
-            if (gp) {
+            if (gp && this.isPlacementValid(Math.floor(gp.x / CONSTANTS.CELL_SIZE), Math.floor(gp.z / CONSTANTS.CELL_SIZE), state)) {
               this.isDraggingRoad = true;
               this.roadDragCells.clear();
               const gridX = Math.floor(gp.x / CONSTANTS.CELL_SIZE);
@@ -306,7 +355,7 @@ export class GridManager {
             }));
           } else {
             window.dispatchEvent(new CustomEvent('onFacilityPlaced', {
-              detail: { id: state.selectedFacilityToPlace, x: gridX, z: gridZ }
+              detail: { id: state.selectedFacilityToPlace, x: gridX, z: gridZ, rotation: state.placementRotation }
             }));
           }
           this.pointerBox.isVisible = false;
