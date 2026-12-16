@@ -44,6 +44,7 @@ let monthRevenue = 0;
 let visitorPeak = 0;
 let unlockedTechs: string[] = [];
 let gridSize = CONSTANTS.GRID_SIZE;
+let monthlyResearchBudget = 0;
 let currentMoney = 0;
 // Absolute day count. currentDay is day-of-month (1-30): SYNC_SETTINGS
 // overwrites it from the main thread every day, so it can never reach
@@ -353,6 +354,10 @@ self.onmessage = (e) => {
       if (payload.month !== undefined) currentMonth = payload.month;
       if (payload.unlockedTechs !== undefined) unlockedTechs = payload.unlockedTechs;
       if (payload.gridSize !== undefined) gridSize = payload.gridSize;
+      // LoanPanel/scenario only ever set the main-thread loan; the
+      // worker's copy stayed 0, so monthly interest was never charged.
+      if (payload.loan !== undefined) loan = payload.loan;
+      if (payload.monthlyResearchBudget !== undefined) monthlyResearchBudget = payload.monthlyResearchBudget;
       if (payload.money !== undefined) currentMoney = payload.money;
       if (payload.stars !== undefined) stars = payload.stars;
       break;
@@ -377,9 +382,14 @@ self.onmessage = (e) => {
       break;
     }
     case 'REMOVE_FACILITY': {
+      const target = facilities.find(f => f.instanceId === payload.id);
+      // Was facilities.find(...)! — a second demolish of the same id
+      // (or an id the worker never had) crashed the worker, and a
+      // refund must only be paid once, for a facility that exists.
+      if (!target) break;
       const refund = calcDemolishRefund(
-        facilities.find(f => f.instanceId === payload.id)!,
-        currentDay
+        target,
+        (currentMonth - 1) * CONSTANTS.DAYS_PER_MONTH + currentDay
       );
       facilities = facilities.filter(f => f.instanceId !== payload.id);
       self.postMessage({ type: 'ECONOMY_UPDATE', payload: { type: 'INCOME', amount: refund, reason: 'demolish' } });
@@ -844,8 +854,12 @@ function doMonthlySettlement() {
     staffCounts[s.type] = (staffCounts[s.type] || 0) + 1;
   }
 
+  // Research budget is included so the settlement message shows the
+  // full monthly spend; it is deducted separately by the main thread
+  // (useGameState.advanceDay), so it is excluded from the deduction
+  // below to avoid charging it twice.
   const settlement = calcMonthlySettlement(
-    facilities, staffCounts, loan, 0, monthRevenue
+    facilities, staffCounts, loan, monthlyResearchBudget, monthRevenue
   );
   if (settlement.netIncome > 0) firstProfitAchieved = true;
 
@@ -856,13 +870,17 @@ function doMonthlySettlement() {
     satisfaction: rating,
   }});
 
-  // Deduct expenses
+  // Deduct expenses (excluding research, deducted by main thread)
   self.postMessage({ type: 'ECONOMY_UPDATE', payload: {
-    type: 'SPEND', amount: -settlement.totalExpenses, reason: 'monthly'
+    type: 'SPEND', amount: -(settlement.totalExpenses - settlement.researchCost), reason: 'monthly'
   }});
 
-  // Loan interest accrues
-  loan.principal += loan.principal * loan.monthlyRate;
+  // Loan interest accrues onto the principal; tell the main thread,
+  // otherwise the next SYNC_SETTINGS overwrites it with the old value.
+  if (loan.principal > 0) {
+    loan.principal = Math.round(loan.principal * (1 + loan.monthlyRate) * 100) / 100;
+    self.postMessage({ type: 'LOAN_UPDATE', payload: { ...loan } });
+  }
 
   monthRevenue = 0;
   visitorPeak = 0;
@@ -1400,6 +1418,12 @@ function arriveAtTarget(v: Visitor) {
     v.money -= price;
     monthRevenue += price;
     self.postMessage({ type: 'ECONOMY_UPDATE', payload: { type: 'INCOME', amount: price, reason: 'shop' } });
+    // Shop costRate (30% of price) was defined but never deducted,
+    // overstating shop profit by the full cost of goods.
+    const cost = Math.round(price * (def.costRate ?? 0.3) * 100) / 100;
+    if (cost > 0) {
+      self.postMessage({ type: 'ECONOMY_UPDATE', payload: { type: 'SPEND', amount: -cost, reason: 'shop_cost' } });
+    }
 
     if (fac.typeId === 'burger_stall' || fac.typeId === 'restaurant') {
       v.needs.hunger = Math.min(100, v.needs.hunger + 50);

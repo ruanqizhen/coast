@@ -41,7 +41,7 @@ interface GameState {
   isSaving: boolean;
 
   // ── Actions ──
-  addMoney: (amount: number) => void;
+  addMoney: (amount: number, reason?: string) => void;
   deductMoney: (amount: number) => boolean;
   advanceDay: () => void;
   setSpeed: (speed: number) => void;
@@ -104,11 +104,19 @@ export const useGameState = create<GameState>((set, get) => ({
   currentSaveId: `park_${Date.now()}`,
   isSaving: false,
 
-  addMoney: (amount) => set((state) => ({
+  // Monthly counters: loan proceeds and demolish refunds are not
+  // revenue, loan principal repayment is not an expense, and negative
+  // updates (monthly settlement, shop COGS) ARE expenses. Previously
+  // every positive amount counted as revenue and no negative amount
+  // counted as an expense, so DataDashboard/history were plainly wrong.
+  addMoney: (amount, reason) => set((state) => ({
     money: state.money + amount,
-    currentMonthRevenue: amount > 0
+    currentMonthRevenue: amount > 0 && reason !== 'loan' && reason !== 'demolish'
       ? state.currentMonthRevenue + amount
       : state.currentMonthRevenue,
+    currentMonthExpenses: amount < 0 && reason !== 'loan_repay'
+      ? state.currentMonthExpenses - amount
+      : state.currentMonthExpenses,
   })),
 
   deductMoney: (amount) => {
@@ -133,10 +141,15 @@ export const useGameState = create<GameState>((set, get) => ({
       nextDay = 1;
       nextMonth += 1;
 
+      // Research was deducted in full even when the park could not
+      // pay (money went negative, full points still granted). Pay
+      // only what is available; points scale with the amount paid.
+      const researchPaid = Math.min(
+        state.monthlyResearchBudget, Math.max(0, state.money));
       historicalData.push({
         monthIndex: state.month,
         revenue: state.currentMonthRevenue,
-        expenses: state.currentMonthExpenses,
+        expenses: state.currentMonthExpenses + researchPaid,
         satisfaction: state.rating,
         visitorPeak: state.visitorsCount,
         visitorTotal: 0,
@@ -144,7 +157,7 @@ export const useGameState = create<GameState>((set, get) => ({
 
       if (historicalData.length > 12) historicalData.shift();
 
-      rp += Math.floor(state.monthlyResearchBudget / 10);
+      rp += Math.floor(researchPaid / 10);
 
       return {
         day: nextDay,
@@ -153,7 +166,7 @@ export const useGameState = create<GameState>((set, get) => ({
         currentMonthExpenses: 0,
         historicalData,
         researchPoints: rp,
-        money: state.money - state.monthlyResearchBudget,
+        money: state.money - researchPaid,
       };
     }
     return { day: nextDay, month: nextMonth };

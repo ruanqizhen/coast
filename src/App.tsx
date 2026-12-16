@@ -14,6 +14,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { ScenarioSelect } from './components/ScenarioSelect';
 import { saveManager } from './engine/SaveSystem';
 import { CONSTANTS } from './config/constants';
+import { FACILITIES } from './config/facilities';
 import type { PlacedFacility, SaveData } from './types';
 
 export function App() {
@@ -128,7 +129,7 @@ export function App() {
       } else if (type === 'RATING_UPDATE') {
         gState.setRating(payload);
       } else if (type === 'ECONOMY_UPDATE') {
-        gState.addMoney(payload.amount);
+        gState.addMoney(payload.amount, payload.reason);
         if (payload.amount > 0 && payload.reason) {
           const center = useGameState.getState().gridSize / 2 * CONSTANTS.CELL_SIZE;
           window.dispatchEvent(new CustomEvent('onIncomePopup', { detail: { amount: payload.amount, x: center, z: center } }));
@@ -189,6 +190,19 @@ export function App() {
 
      const handleRoadPlaced = (e: any) => {
          const { type: roadType, x, z } = e.detail;
+         // Never charge for a road that already exists or sits under
+         // a facility (duplicate clicks / drags used to drain money).
+         const existing = useParkState.getState();
+         if (existing.roads.some(r => r.x === x && r.z === z)) return;
+         if (existing.facilities.some(f => {
+             if (f.trackPieces?.some(piece => piece.x === x && piece.z === z)) return true;
+             const d = FACILITIES[f.typeId];
+             if (!d) return false;
+             const rot = f.rotation === 90 || f.rotation === 270;
+             const sx = rot ? d.sizeZ : d.sizeX;
+             const sz = rot ? d.sizeX : d.sizeZ;
+             return x >= f.x && x < f.x + sx && z >= f.z && z < f.z + sz;
+         })) return;
          const { deductMoney } = useGameState.getState();
          const { addRoad } = useParkState.getState();
          const cost = roadType === 'normal' ? 5 : roadType === 'wide' ? 9 : 3;
@@ -218,13 +232,19 @@ export function App() {
        const roads: { x: number; z: number }[] = e.detail;
        const { addMoney } = useGameState.getState();
        const roadSet = new Set(roads.map(r => `${r.x},${r.z}`));
-       // Batch remove via zustand
+       // Refund only roads that actually exist and are being removed,
+       // at their real per-type cost. Previously this refunded
+       // 70% x $5 per session entry regardless of type, duplicates, or
+       // whether placement had even succeeded (e.g. insufficient
+       // funds) — cancelling could mint money and delete old roads
+       // the session never placed at full assumed value.
+       const removed = useParkState.getState().roads.filter(r => roadSet.has(`${r.x},${r.z}`));
+       const costOf = (t: string) => t === 'normal' ? 5 : t === 'wide' ? 9 : 3;
+       const totalRefund = removed.reduce((sum, r) => sum + costOf(r.type), 0);
        useParkState.setState(state => ({
          roads: state.roads.filter(r => !roadSet.has(`${r.x},${r.z}`))
        }));
-       // Refund
-       const totalRefund = roads.length * 5; // Approximate — use actual costs
-       addMoney(Math.floor(totalRefund * 0.7));
+       if (totalRefund > 0) addMoney(Math.floor(totalRefund * 0.7));
        // Sync road grid to worker
        const remainingRoads = useParkState.getState().roads;
        const gridSize = useGameState.getState().gridSize;
@@ -256,7 +276,8 @@ export function App() {
          const facilityRecord: PlacedFacility = {
            instanceId, typeId, x, z, rotation,
            age: 0, breakdown: false, trackPieces,
-           totalRides: 0, ticketPrice: 0, lastRepairDay: 0, builtOnDay: 0,
+           totalRides: 0, ticketPrice: 0, lastRepairDay: 0,
+           builtOnDay: (useGameState.getState().month - 1) * 30 + useGameState.getState().day,
            durability: 100
          };
          addFacility(facilityRecord);
@@ -399,16 +420,18 @@ export function App() {
   const unlockedTechs = useGameState(state => state.unlockedTechs);
   const stars = useGameState(state => state.stars);
   const gridSize = useGameState(state => state.gridSize);
+  const loan = useGameState(state => state.loan);
+  const monthlyResearchBudget = useGameState(state => state.monthlyResearchBudget);
   const money = useGameState(state => state.money);
 
   useEffect(() => {
     if (workerRef.current) {
       workerRef.current.postMessage({
         type: 'SYNC_SETTINGS',
-        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars, gridSize, money }
+        payload: { ticketMode, ticketPrice, day, month, unlockedTechs, stars, gridSize, loan, monthlyResearchBudget, money }
       });
     }
-  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars, gridSize, money]);
+  }, [ticketMode, ticketPrice, day, month, unlockedTechs, stars, gridSize, loan, monthlyResearchBudget, money]);
 
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>

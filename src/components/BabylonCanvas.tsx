@@ -48,7 +48,9 @@ export function BabylonCanvas() {
           totalRides: 0,
           ticketPrice: 0,
           lastRepairDay: 0,
-          builtOnDay: 0,
+          // Absolute day, for demolish-refund age. Was hardcoded 0, so
+          // every facility always qualified for the first-month rate.
+          builtOnDay: (useGameState.getState().month - 1) * 30 + useGameState.getState().day,
           durability: 100
         };
         addFacility(facilityRecord);
@@ -84,6 +86,17 @@ export function BabylonCanvas() {
       }
     };
     window.addEventListener('onFacilityPlaced', handlePlacement);
+    // R rotates the placement ghost. rotatePlacement/placementRotation
+    // existed in the store but nothing ever called or read them, and
+    // the placement event did not carry a rotation at all.
+    const handleRotateKey = (e: KeyboardEvent) => {
+      if (e.key !== 'r' && e.key !== 'R') return;
+      const st = useParkState.getState();
+      if (st.placementMode && st.placementCategory === 'facility' && !st.coasterBuilderMode) {
+        st.rotatePlacement();
+      }
+    };
+    window.addEventListener('keydown', handleRotateKey);
     window.addEventListener('onTakeScreenshot', handleScreenshot);
     const handleIncomePopup = (e: Event) => {
       const { amount, x, z } = (e as CustomEvent).detail;
@@ -108,6 +121,7 @@ export function BabylonCanvas() {
 
     return () => {
       window.removeEventListener('onFacilityPlaced', handlePlacement);
+      window.removeEventListener('keydown', handleRotateKey);
       window.removeEventListener('onTakeScreenshot', handleScreenshot);
       window.removeEventListener('onStarUp', handleStarUp);
       window.removeEventListener('onIncomePopup', handleIncomePopup);
