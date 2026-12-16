@@ -7,6 +7,7 @@ import {
 } from '@babylonjs/core';
 import { CONSTANTS } from '../config/constants';
 import { useParkState } from '../store/useParkState';
+import { useGameState } from '../store/useGameState';
 import { FACILITIES } from '../config/facilities';
 
 export class GridManager {
@@ -14,6 +15,13 @@ export class GridManager {
   private ground: Mesh;
   private pointerBox: Mesh;
   private gridLines: Mesh[] = [];
+
+  // Current park size in cells. Expansion/scenario/load only changed
+  // useGameState.gridSize; ground, grid lines and every placement
+  // bound stayed hardcoded at CONSTANTS.GRID_SIZE (64), so paying
+  // $2,000 to expand changed nothing playable.
+  private gridSize: number = useGameState.getState().gridSize;
+  private groundBaseSize: number;
 
   private isDraggingCoaster: boolean = false;
   private isDraggingRoad: boolean = false;
@@ -23,7 +31,8 @@ export class GridManager {
   constructor(scene: Scene) {
     this.scene = scene;
 
-    const size = CONSTANTS.GRID_SIZE * CONSTANTS.CELL_SIZE;
+    const size = this.gridSize * CONSTANTS.CELL_SIZE;
+    this.groundBaseSize = size;
 
     // ── Base Ground ──────────────────────────────────────────
     this.ground = MeshBuilder.CreateGround('ground', {
@@ -84,6 +93,24 @@ export class GridManager {
     this.pointerBox.isPickable = false;
 
     this.setupInputs();
+
+    // Resize ground + grid lines when the park expands / a scenario
+    // or save with a different size is loaded.
+    useGameState.subscribe((state) => {
+      if (state.gridSize !== this.gridSize) this.resizeGrid(state.gridSize);
+    });
+  }
+
+  private resizeGrid(newGridSize: number) {
+    this.gridSize = newGridSize;
+    const size = newGridSize * CONSTANTS.CELL_SIZE;
+    const scale = size / this.groundBaseSize;
+    this.ground.scaling.x = scale;
+    this.ground.scaling.z = scale;
+    this.ground.position = new Vector3(size / 2, 0, size / 2);
+    for (const line of this.gridLines) line.dispose();
+    this.gridLines = [];
+    this.createGridLines(size);
   }
 
   private createGridLines(size: number) {
@@ -92,7 +119,7 @@ export class GridManager {
     mat.alpha = 0.3;
 
     const cs = CONSTANTS.CELL_SIZE;
-    const count = CONSTANTS.GRID_SIZE + 1;
+    const count = this.gridSize + 1;
 
     for (let i = 0; i < count; i++) {
       // Lines along Z
@@ -119,7 +146,7 @@ export class GridManager {
       for (const piece of pieces) {
           const nx = piece.x + dx;
           const nz = piece.z + dz;
-          if (nx < 0 || nz < 0 || nx >= CONSTANTS.GRID_SIZE || nz >= CONSTANTS.GRID_SIZE) {
+          if (nx < 0 || nz < 0 || nx >= this.gridSize || nz >= this.gridSize) {
               return true; // Out of bounds
           }
           for (const fac of facilities) {
@@ -152,7 +179,7 @@ export class GridManager {
   private isPlacementValid(gridX: number, gridZ: number, state: ReturnType<typeof useParkState.getState>): boolean {
     const selected = state.selectedFacilityToPlace;
     if (!selected) return false;
-    if (gridX < 0 || gridZ < 0 || gridX >= CONSTANTS.GRID_SIZE || gridZ >= CONSTANTS.GRID_SIZE) return false;
+    if (gridX < 0 || gridZ < 0 || gridX >= this.gridSize || gridZ >= this.gridSize) return false;
 
     const facilityCells = new Set<string>();
     for (const fac of state.facilities) {
@@ -178,7 +205,7 @@ export class GridManager {
     const def = FACILITIES[selected as keyof typeof FACILITIES];
     if (!def) return false;
     const fp = this.footprint(def.sizeX, def.sizeZ, state.placementRotation);
-    if (gridX + fp.sizeX > CONSTANTS.GRID_SIZE || gridZ + fp.sizeZ > CONSTANTS.GRID_SIZE) return false;
+    if (gridX + fp.sizeX > this.gridSize || gridZ + fp.sizeZ > this.gridSize) return false;
     const roadCells = new Set(state.roads.map(r => `${r.x},${r.z}`));
     for (let x = gridX; x < gridX + fp.sizeX; x++) {
       for (let z = gridZ; z < gridZ + fp.sizeZ; z++) {
@@ -207,7 +234,7 @@ export class GridManager {
         if (t < 0) return null;
         const x = ray.origin.x + t * ray.direction.x;
         const z = ray.origin.z + t * ray.direction.z;
-        const gridTotal = CONSTANTS.GRID_SIZE * CONSTANTS.CELL_SIZE;
+        const gridTotal = this.gridSize * CONSTANTS.CELL_SIZE;
         if (x < 0 || z < 0 || x > gridTotal || z > gridTotal) return null;
         return { x, z };
       };
