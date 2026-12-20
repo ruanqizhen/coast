@@ -152,6 +152,7 @@ export function BuildBar() {
           <div style={{ width: 12, height: 12, borderRadius: '50%', background: 'var(--success-color)', animation: 'anim-pulse 1s infinite' }} />
           <span>正在选择地点: <strong>{name}</strong></span>
           <span style={{ color: 'var(--money-color)' }}>-${typeof cost === 'number' ? cost.toLocaleString() : cost}</span>
+          {!isRoad && <span style={{ fontSize: 12, opacity: 0.7 }}>按 R 旋转 · 右键取消</span>}
         </div>
         {isRoad ? (
           <>
@@ -247,6 +248,9 @@ export function BuildBar() {
                     ? <div className="build-card-locked-text">{!techMet ? '技术未解锁' : `★${f.requiresStars} 解锁`}</div>
                     : <div className="build-card-price"><DollarSign size={11} />{f.buildCost}</div>
                   }
+                  {!isLocked && f.monthlyUpkeep > 0 && (
+                    <div style={{ fontSize: 10, opacity: 0.65 }}>维护 ${f.monthlyUpkeep}/月</div>
+                  )}
                 </button>
               );
             })

@@ -8,6 +8,7 @@ import { SoundManager } from './SoundManager';
 import { LODManager } from './LODManager';
 import { VisualEffectsManager } from './VisualEffectsManager';
 import { useParkState } from '../store/useParkState';
+import { useGameState } from '../store/useGameState';
 
 export class SceneManager {
   private _canvas: HTMLCanvasElement;
@@ -42,16 +43,30 @@ export class SceneManager {
     // Sky background
     this.scene.clearColor = new Color4(0.53, 0.81, 0.98, 1.0); // Sky blue
 
-    // Camera — isometric-style top-down view
-    const gridCenter = (CONSTANTS.GRID_SIZE * CONSTANTS.CELL_SIZE) / 2;
+    // Camera — isometric-style top-down view. Center on the actual
+    // park size: scenarios start at 48/64/80/128 cells, and the old
+    // hardcoded 64-cell center left smaller parks shoved into a
+    // corner of the screen (playtest: scratch 48x48 park sat left
+    // of center with the entrance under the build bar).
+    const startGridSize = useGameState.getState().gridSize;
+    const gridCenter = (startGridSize * CONSTANTS.CELL_SIZE) / 2;
     this.camera = new ArcRotateCamera(
       'camera',
       -Math.PI / 2,   // alpha: look from south
       Math.PI / 3,    // beta: ~60° angle (more isometric)
-      120,            // radius: zoom level
+      startGridSize * 1.875, // radius: 120 at 64 cells, scales with park
       new Vector3(gridCenter, 0, gridCenter),
       this.scene
     );
+    let lastGridSize = startGridSize;
+    useGameState.subscribe((state) => {
+      if (state.gridSize !== lastGridSize) {
+        lastGridSize = state.gridSize;
+        const center = (state.gridSize * CONSTANTS.CELL_SIZE) / 2;
+        this.camera.setTarget(new Vector3(center, 0, center));
+        this.camera.radius = state.gridSize * 1.875;
+      }
+    });
     this.camera.attachControl(this._canvas, true);
     this.camera.lowerRadiusLimit = 20;
     this.camera.upperRadiusLimit = 300;
