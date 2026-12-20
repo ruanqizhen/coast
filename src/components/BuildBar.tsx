@@ -83,7 +83,8 @@ export function BuildBar() {
   const toggleCoasterBuilder = useParkState(state => state.toggleCoasterBuilder);
   const clearCoasterPieces = useParkState(state => state.clearCoasterPieces);
 
-  const money = useGameState(state => state.money);
+  // Sandbox money is unlimited: afford checks must never lock a card.
+  const money = useGameState(state => state.unlimitedMoney ? Infinity : state.money);
   const unlockedTechs = useGameState(state => state.unlockedTechs);
   const stars = useGameState(state => state.stars);
 

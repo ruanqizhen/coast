@@ -35,6 +35,7 @@ export function SaveLoadModal({ onClose }: SaveLoadModalProps) {
             name: newSaveName,
             size: gState.gridSize,
             money: gState.money,
+            unlimitedMoney: gState.unlimitedMoney,
             date: { day: gState.day, month: gState.month },
             rating: gState.rating,
             stars: gState.stars,

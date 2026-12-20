@@ -29,6 +29,7 @@ function renderStars(stars: number): string {
 
 export function HUD() {
   const money = useGameState(state => state.money);
+  const unlimitedMoney = useGameState(state => state.unlimitedMoney);
   const day = useGameState(state => state.day);
   const month = useGameState(state => state.month);
   const stars = useGameState(state => state.stars);
@@ -58,9 +59,10 @@ export function HUD() {
     <div className="hud-panel" style={{ display: 'flex', gap: '12px', padding: '10px 20px', alignItems: 'center', flexWrap: 'wrap' }}>
       
       {/* Money */}
-      <div className="glass-pill" style={{ color: 'var(--money-color)' }}>
-        <DollarSign size={16} /> 
-        {money.toLocaleString()}
+      <div className="glass-pill" style={{ color: 'var(--money-color)' }}
+           title={unlimitedMoney ? '沙盒模式：无限资金' : undefined}>
+        <DollarSign size={16} />
+        {unlimitedMoney ? '∞' : money.toLocaleString()}
       </div>
 
       {/* Date */}
