@@ -18,7 +18,8 @@ export const CONSTANTS = {
   STARTING_MONEY: 5000,
   MAX_LOAN: 5000,
   LOAN_MONTHLY_RATE: 0.015,  // 1.5%
-  DEFAULT_TICKET_PRICE: 10,   // $10 entry by default
+  DEFAULT_TICKET_PRICE: 6,    // $6 entry by default ($10 made ticket
+                              // income alone dwarf every monthly cost)
   TICKET_DEMAND_PENALTY: 0.08, // Per $10 increase → ~8% fewer visitors
   DEMOLISH_REFUND_RATE: 0.4,
   DEMOLISH_REFUND_RATE_FIRST_MONTH: 0.7,
@@ -52,11 +53,13 @@ export const CONSTANTS = {
   },
 
   // ── Staff ──
+  // Salaries were $50-90/month — less than one day of ticket sales
+  // for a starter park, so staffing was never a real decision.
   STAFF_SALARY: {
-    cleaner: 60,
-    mechanic: 90,
-    security: 70,
-    entertainer: 50,
+    cleaner: 240,
+    mechanic: 360,
+    security: 280,
+    entertainer: 200,
   } as Record<string, number>,
   STAFF_SPEED: {
     cleaner: 1.2,
@@ -126,10 +129,16 @@ export const CONSTANTS = {
   } as Record<string, { thrillWeight: number; gentleWeight: number; shopWeight: number }>,
 };
 
+// Visitor counts are concurrent visitors. The old thresholds
+// (50/150/300/500/800, satisfaction up to 90) were unreachable at
+// x1 — max spawn ~77/day at rating 100 — and trivial at x4 only
+// because visitor lifetime didn't scale with speed. With lifetime
+// fixed and appeal-gated spawning, a starter park sustains a few
+// dozen visitors and a mature park a few hundred.
 export const STAR_REQUIREMENTS: StarRequirement[] = [
-  { stars: 1, satisfactionMin: 30, visitorMin: 50,  unlockDescription: '基础设施全集' },
-  { stars: 2, satisfactionMin: 50, visitorMin: 150, unlockDescription: '研发树第二排' },
-  { stars: 3, satisfactionMin: 65, visitorMin: 300, unlockDescription: '地块扩张至 96×96' },
-  { stars: 4, satisfactionMin: 78, visitorMin: 500, unlockDescription: '弹射过山车、暗黑骑乘' },
-  { stars: 5, satisfactionMin: 90, visitorMin: 800, unlockDescription: '地块扩张至 128×128，成就徽章' },
+  { stars: 1, satisfactionMin: 30, visitorMin: 30,  unlockDescription: '基础设施全集' },
+  { stars: 2, satisfactionMin: 48, visitorMin: 80,  unlockDescription: '研发树第二排' },
+  { stars: 3, satisfactionMin: 62, visitorMin: 150, unlockDescription: '地块扩张至 96×96' },
+  { stars: 4, satisfactionMin: 72, visitorMin: 260, unlockDescription: '弹射过山车、暗黑骑乘' },
+  { stars: 5, satisfactionMin: 82, visitorMin: 400, unlockDescription: '地块扩张至 128×128，成就徽章' },
 ];
