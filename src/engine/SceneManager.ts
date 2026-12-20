@@ -245,10 +245,8 @@ export class SceneManager {
             if (targetId) {
                 if (targetId.startsWith('fac_')) {
                     pState.selectFacility(targetId);
-                    pState.selectVisitor(null);
                 } else if (targetId.startsWith('vis_')) {
                     pState.selectVisitor(targetId);
-                    pState.selectFacility(null);
                 }
             } else if (pickResult.pickedPoint) {
                 // Ground-footprint fallback: mesh picking alone proved
@@ -267,7 +265,6 @@ export class SceneManager {
                     return gx >= f.x && gx < f.x + sx && gz >= f.z && gz < f.z + sz;
                 });
                 pState.selectFacility(fac ? fac.instanceId : null);
-                pState.selectVisitor(null);
             } else {
                 // Clicked ground or nothing
                 pState.selectFacility(null);
