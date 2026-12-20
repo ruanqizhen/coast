@@ -6,7 +6,7 @@ export const CONSTANTS = {
   MAX_GRID_SIZE: 128,
   CELL_SIZE: 2,           // 1 cell = 2 meters
   EXPANSION_STEP: 16,     // +16 cells per expansion
-  EXPANSION_COST: 2000,
+  EXPANSION_COST: 3000, // was 2000: affordable by day ~8, now a mid-game purchase
 
   // ── Time ──
   TICK_RATE_MS: 1000,
@@ -18,7 +18,7 @@ export const CONSTANTS = {
   STARTING_MONEY: 5000,
   MAX_LOAN: 5000,
   LOAN_MONTHLY_RATE: 0.015,  // 1.5%
-  DEFAULT_TICKET_PRICE: 6,    // $6 entry by default ($10 made ticket
+  DEFAULT_TICKET_PRICE: 5,    // $5 entry by default ($10 made ticket
                               // income alone dwarf every monthly cost)
   TICKET_DEMAND_PENALTY: 0.08, // Per $10 increase → ~8% fewer visitors
   DEMOLISH_REFUND_RATE: 0.4,
@@ -28,20 +28,25 @@ export const CONSTANTS = {
   // ── Visitors ──
   VISITOR_SOFT_CAP: 800,
   VISITOR_HARD_CAP: 1000,
-  VISITOR_MIN_MONEY: 20,
-  VISITOR_MAX_MONEY: 80,
+  VISITOR_MIN_MONEY: 12,
+  VISITOR_MAX_MONEY: 40,
   VISITOR_DECISION_INTERVAL: 3000, // 3 seconds
   VISITOR_SCAN_RADIUS: 5,         // 5 grid cells
   VISITOR_DEFAULT_PATIENCE_MIN: 60,
   VISITOR_DEFAULT_PATIENCE_MAX: 120,
 
-  // ── Needs Decay Rates (per second) ──
+  // ── Needs Decay Rates (per game second) ──
+  // Roughly halved in the 2026-12-20 balance pass: visitors cycled
+  // ride/food/drink about once a game-minute and spent their whole
+  // wallet within ~5 game days (~$37 revenue per visitor), so parks
+  // churned fast and money snowballed. Slower decay = visitors stay
+  // longer, spend slower, concurrent counts stay meaningful.
   NEEDS: {
-    HUNGER_DECAY: 0.8,
-    THIRST_DECAY: 1.2,
-    TOILET_DECAY: 0.5,
-    FATIGUE_DECAY: 0.3,
-    FUN_DECAY: 0.6,
+    HUNGER_DECAY: 0.4,
+    THIRST_DECAY: 0.6,
+    TOILET_DECAY: 0.3,
+    FATIGUE_DECAY: 0.18,
+    FUN_DECAY: 0.32,
     // Trigger thresholds
     HUNGER_THRESHOLD: 30,    // < 30 → seek food (inverted: hunger rises)
     THIRST_THRESHOLD: 25,

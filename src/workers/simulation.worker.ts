@@ -551,7 +551,7 @@ function simulateDayTick() {
 // Visitor Spawning (PRD §5.2.6)
 // ═══════════════════════════════════
 // Spawning is decoupled from the day tick and runs per real minute
-// (see startLoops). Base rate is (rating / 100) * 42 visitors/min,
+// (see startLoops). Base rate is (rating / 100) * 30 visitors/min,
 // scaled by how much there is to do: total ride appeal gates inflow
 // (factor 0.1 for an empty park, ~0.42 with one merry-go-round,
 // 1.0 once appeal reaches ~126, e.g. merry-go-round + pirate ship
@@ -561,11 +561,11 @@ function simulateDayTick() {
 // against ~$615/month of expenses, $10,254 and 368 visitors by
 // day 13, and an empty park still earned $10/visitor in tickets.
 // With the gate, a starter park at rating 50, sunny, $6 ticket
-// draws ~9 visitors/day (~$110/day all-in), and inflow grows as
+// draws ~7 visitors/day, and inflow grows as
 // the player builds more rides — the core tycoon loop.
 function spawnRatePerMinute(): number {
   // Base rate scales with satisfaction
-  let spawnRate = (rating / 100) * 42;
+  let spawnRate = (rating / 100) * 30;
 
   // Appeal gate: visitors come for rides, not for an empty field.
   let rideAppeal = 0;
@@ -630,7 +630,7 @@ function createVisitor() {
     targetFacilityId: null,
     state: 'entering',
     needs: { hunger: 80, thirst: 80, toilet: 10, fatigue: 10, nausea: 0, fun: 70 },
-    money: (isVIP ? 80 : CONSTANTS.VISITOR_MIN_MONEY) + Math.random() * (CONSTANTS.VISITOR_MAX_MONEY - CONSTANTS.VISITOR_MIN_MONEY),
+    money: (isVIP ? 50 : CONSTANTS.VISITOR_MIN_MONEY) + Math.random() * (CONSTANTS.VISITOR_MAX_MONEY - CONSTANTS.VISITOR_MIN_MONEY),
     satisfaction: 60,
     isVIP,
     ageGroup,
@@ -804,7 +804,7 @@ function updateSatisfaction() {
 
   // 2. Cleanliness (inverse of vomit + trash density)
   const dirtyCount = Object.keys(vomitPoints).length + Object.keys(trashPoints).length;
-  satCleanliness = Math.max(0, 100 - dirtyCount * 3);
+  satCleanliness = Math.max(0, 100 - dirtyCount * 1.5);
 
   // 3. Environment (Scenery boost)
   let totalEnvBoost = 0;
@@ -818,7 +818,7 @@ function updateSatisfaction() {
     }
   }
   // Environment score based on scenery density and maintenance
-  satEnvironment = Math.min(100, (sceneryCount * 5) + (totalEnvBoost / Math.max(1, sceneryCount / 2)));
+  satEnvironment = Math.min(100, 25 + (sceneryCount * 5) + (totalEnvBoost / Math.max(1, sceneryCount / 2)));
 
   // 4. Value for money
   satValue = ticketPrice > 0 ? Math.max(20, 80 - ticketPrice * 2) : 70;
@@ -827,7 +827,7 @@ function updateSatisfaction() {
   const staffCount = Object.keys(staff).length;
   const cleanerCount = Object.values(staff).filter(s => s.type === 'cleaner').length;
   const entertainerCount = Object.values(staff).filter(s => s.type === 'entertainer').length;
-  satService = Math.min(100, (cleanerCount * 15) + (entertainerCount * 20) + (staffCount * 5));
+  satService = Math.min(100, 15 + (cleanerCount * 15) + (entertainerCount * 20) + (staffCount * 5));
 
   // Balanced PRD weights with environment included
   rating = Math.floor(
