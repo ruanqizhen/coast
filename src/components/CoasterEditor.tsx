@@ -6,6 +6,7 @@ import { TRACK_PIECE_STATS } from '../types';
 import { MoveRight, TrendingUp, TrendingDown, RefreshCcw, Check, X, Undo2, Wand2 } from 'lucide-react';
 import { CONSTANTS } from '../config/constants';
 import { findCoasterClosurePath } from '../utils/coasterPathfinder';
+import { cellsHaveRoadAccess, ROAD_ACCESS_HINT } from '../engine/placementRules';
 
 export function CoasterEditor() {
   const { currentCoasterPieces, addCoasterPiece, addCoasterPieces, undoCoasterPiece, clearCoasterPieces, toggleCoasterBuilder, selectedFacilityToPlace, exitPlacementMode } = useParkState();
@@ -128,6 +129,13 @@ export function CoasterEditor() {
       // G-force check removed as per user request
 
       if (isLoopClosed()) {
+          // Rides must touch a visitor road (see placementRules.ts);
+          // coasters are built piece by piece, so the check happens
+          // here at completion instead of in the placement ghost.
+          if (!cellsHaveRoadAccess(useParkState.getState().roads, currentCoasterPieces)) {
+              alert(`过山车无法完工：${ROAD_ACCESS_HINT}。请先在轨道旁铺一条普通/宽路，再点完成。`);
+              return;
+          }
           window.dispatchEvent(new CustomEvent('onCoasterBuilt', { detail: { typeId: selectedFacilityToPlace, pieces: currentCoasterPieces }}));
           toggleCoasterBuilder(false);
           clearCoasterPieces();
