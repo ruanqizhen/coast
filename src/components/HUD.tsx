@@ -29,6 +29,8 @@ function renderStars(stars: number): string {
 
 export function HUD() {
   const money = useGameState(state => state.money);
+  const negativeSettlements = useGameState(state => state.negativeSettlements);
+  const bankrupt = useGameState(state => state.bankrupt);
   const day = useGameState(state => state.day);
   const month = useGameState(state => state.month);
   const stars = useGameState(state => state.stars);
@@ -54,13 +56,22 @@ export function HUD() {
      window.dispatchEvent(new CustomEvent('onTakeScreenshot'));
   };
 
+  // Bankruptcy grace: money < 0 is always shown red; once a monthly
+  // settlement has ended negative the banner states the deadline.
+  const inGrace = negativeSettlements > 0 && !bankrupt;
+
   return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
     <div className="hud-panel" style={{ display: 'flex', gap: '12px', padding: '10px 20px', alignItems: 'center', flexWrap: 'wrap' }}>
-      
+
       {/* Money */}
-      <div className="glass-pill" style={{ color: 'var(--money-color)' }}>
-        <DollarSign size={16} /> 
-        {money.toLocaleString()}
+      <div className="glass-pill" style={{
+        color: money < 0 ? '#ff8a94' : 'var(--money-color)',
+        background: money < 0 ? 'rgba(232,72,85,0.28)' : undefined,
+        fontWeight: money < 0 ? 700 : undefined,
+      }}>
+        <DollarSign size={16} />
+        {Math.round(money).toLocaleString()}
       </div>
 
       {/* Date */}
@@ -103,7 +114,9 @@ export function HUD() {
         <Beaker size={16} /> 研发
       </button>
 
-      <button onClick={() => setShowLoan(true)} className="glass-pill hud-btn" style={{ background: '#7B61FF' }}>
+      <button onClick={() => setShowLoan(true)} className="glass-pill hud-btn"
+        title={inGrace ? '资金为负，贷款可以自救' : undefined}
+        style={{ background: inGrace ? '#E84855' : '#7B61FF', fontWeight: inGrace ? 700 : undefined }}>
         <Landmark size={16} /> 贷款
       </button>
 
@@ -154,6 +167,18 @@ export function HUD() {
       {showSaveModal && <SaveLoadModal onClose={() => setShowSaveModal(false)} />}
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
 
+    </div>
+    {money < 0 && !bankrupt && (
+      <div role="alert" style={{
+        background: 'rgba(232, 72, 85, 0.92)', color: '#fff', padding: '6px 16px',
+        borderRadius: 8, fontSize: 13, fontWeight: 600, textAlign: 'center',
+        boxShadow: '0 4px 16px rgba(232,72,85,0.45)',
+      }}>
+        {inGrace
+          ? '⚠️ 资金为负（宽限期）：下一次月结后仍为负将破产！可贷款、拆除设施或提高收入自救'
+          : '⚠️ 资金为负：月结后仍为负将进入破产宽限期'}
+      </div>
+    )}
       <style>{`
         .hud-btn { cursor: pointer; transition: opacity 0.2s; }
         .hud-btn:hover { opacity: 0.85; }

@@ -284,6 +284,9 @@ export interface SaveData {
   economy: {
     loan: LoanState;
     historicalData: MonthData[];
+    /** Bankruptcy grace state; absent in saves from before it existed. */
+    negativeSettlements?: number;
+    bankrupt?: boolean;
   };
   weather: WeatherType;
   nextWeather: WeatherType;
