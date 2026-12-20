@@ -171,6 +171,10 @@ export function HUD() {
       <style>{`
         .hud-btn { cursor: pointer; transition: opacity 0.2s; }
         .hud-btn:hover { opacity: 0.85; }
+        /* Single-row HUD: pills must not shrink-wrap their text
+           vertically (playtest screenshot showed one character
+           per line); the panel scrolls horizontally instead. */
+        .glass-pill, .speed-btn { white-space: nowrap; flex-shrink: 0; }
         .speed-btn { padding: 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; }
         .speed-btn:hover { opacity: 0.8; }
       `}</style>

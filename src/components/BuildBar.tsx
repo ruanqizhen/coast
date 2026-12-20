@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useParkState } from '../store/useParkState';
 import { useGameState } from '../store/useGameState';
 import { FACILITIES } from '../config/facilities';
+import { CONSTANTS } from '../config/constants';
 import type { FacilityType, Category } from '../types';
 import {
   DollarSign, X, Check, Lock,
@@ -212,6 +213,9 @@ export function BuildBar() {
                     ? <div className="build-card-locked-text">★{s.requiresStars} 解锁</div>
                     : <div className="build-card-price"><DollarSign size={11} />{s.buildCost}</div>
                   }
+                  {!isLocked && (
+                    <div style={{ fontSize: 10, opacity: 0.65 }}>月薪 ${CONSTANTS.STAFF_SALARY[s.id]}/月</div>
+                  )}
                 </button>
               );
             })

@@ -54,7 +54,7 @@ export class SceneManager {
       'camera',
       -Math.PI / 2,   // alpha: look from south
       Math.PI / 3,    // beta: ~60° angle (more isometric)
-      startGridSize * 1.875, // radius: 120 at 64 cells, scales with park
+      startGridSize * 2.1, // radius scales with park, with margin for HUD/build bar
       new Vector3(gridCenter, 0, gridCenter),
       this.scene
     );
@@ -64,7 +64,7 @@ export class SceneManager {
         lastGridSize = state.gridSize;
         const center = (state.gridSize * CONSTANTS.CELL_SIZE) / 2;
         this.camera.setTarget(new Vector3(center, 0, center));
-        this.camera.radius = state.gridSize * 1.875;
+        this.camera.radius = state.gridSize * 2.1;
       }
     });
     this.camera.attachControl(this._canvas, true);
