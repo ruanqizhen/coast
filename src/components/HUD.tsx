@@ -61,7 +61,7 @@ export function HUD() {
   };
 
   return (
-    <div className="hud-panel" style={{ display: 'flex', gap: '8px', padding: '8px 14px', alignItems: 'center', flexWrap: 'nowrap', maxWidth: '96vw', overflowX: 'auto', fontSize: 13 }}>
+    <div className="hud-panel" style={{ display: 'flex', gap: '6px', padding: '8px 10px', alignItems: 'center', flexWrap: 'nowrap', maxWidth: '96vw', overflowX: 'auto', fontSize: 13 }}>
       
       {/* Money */}
       <div className="glass-pill" style={{ color: 'var(--money-color)' }}>
@@ -93,7 +93,7 @@ export function HUD() {
         <span style={{ fontSize: 12, color: 'inherit' }}>满意度 {rating}</span>
         {nextStar && (
           <span style={{ fontSize: 11, opacity: 0.75 }}>
-            下一星: 满意度≥{nextStar.satisfactionMin} · 游客≥{nextStar.visitorMin}
+            下一星 ≥{nextStar.satisfactionMin}满意度·≥{nextStar.visitorMin}游客
           </span>
         )}
       </div>
@@ -175,6 +175,7 @@ export function HUD() {
            vertically (playtest screenshot showed one character
            per line); the panel scrolls horizontally instead. */
         .glass-pill, .speed-btn { white-space: nowrap; flex-shrink: 0; }
+        .glass-pill { padding: 5px 10px; }
         .speed-btn { padding: 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; }
         .speed-btn:hover { opacity: 0.8; }
       `}</style>
