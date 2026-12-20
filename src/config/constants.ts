@@ -142,8 +142,8 @@ export const CONSTANTS = {
 // dozen visitors and a mature park a few hundred.
 export const STAR_REQUIREMENTS: StarRequirement[] = [
   { stars: 1, satisfactionMin: 30, visitorMin: 30,  unlockDescription: '基础设施全集' },
-  { stars: 2, satisfactionMin: 48, visitorMin: 80,  unlockDescription: '研发树第二排' },
-  { stars: 3, satisfactionMin: 62, visitorMin: 150, unlockDescription: '地块扩张至 96×96' },
+  { stars: 2, satisfactionMin: 48, visitorMin: 70,  unlockDescription: '研发树第二排' },
+  { stars: 3, satisfactionMin: 62, visitorMin: 130, unlockDescription: '地块扩张至 96×96' },
   { stars: 4, satisfactionMin: 72, visitorMin: 260, unlockDescription: '弹射过山车、暗黑骑乘' },
   { stars: 5, satisfactionMin: 82, visitorMin: 400, unlockDescription: '地块扩张至 128×128，成就徽章' },
 ];
