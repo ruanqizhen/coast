@@ -9,6 +9,7 @@ import { LODManager } from './LODManager';
 import { VisualEffectsManager } from './VisualEffectsManager';
 import { useParkState } from '../store/useParkState';
 import { useGameState } from '../store/useGameState';
+import { FACILITIES } from '../config/facilities';
 
 export class SceneManager {
   private _canvas: HTMLCanvasElement;
@@ -249,6 +250,24 @@ export class SceneManager {
                     pState.selectVisitor(targetId);
                     pState.selectFacility(null);
                 }
+            } else if (pickResult.pickedPoint) {
+                // Ground-footprint fallback: mesh picking alone proved
+                // unreliable in playtest (clicking a merry-go-round
+                // across a grid scan never opened its info card, so
+                // demolish/pricing were unreachable). Clicking anywhere
+                // on a facility's footprint cells selects it.
+                const gx = Math.floor(pickResult.pickedPoint.x / CONSTANTS.CELL_SIZE);
+                const gz = Math.floor(pickResult.pickedPoint.z / CONSTANTS.CELL_SIZE);
+                const fac = pState.facilities.find(f => {
+                    const def = FACILITIES[f.typeId];
+                    if (!def) return false;
+                    const rotated = f.rotation === 90 || f.rotation === 270;
+                    const sx = rotated ? def.sizeZ : def.sizeX;
+                    const sz = rotated ? def.sizeX : def.sizeZ;
+                    return gx >= f.x && gx < f.x + sx && gz >= f.z && gz < f.z + sz;
+                });
+                pState.selectFacility(fac ? fac.instanceId : null);
+                pState.selectVisitor(null);
             } else {
                 // Clicked ground or nothing
                 pState.selectFacility(null);
