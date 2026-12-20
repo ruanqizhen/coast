@@ -5,9 +5,12 @@ import { Star, Clock, DollarSign, Grid3X3, Compass } from 'lucide-react';
 
 interface Props {
   onSelect: (scenario: ScenarioDef) => void;
+  /** Returning players can go back to the title screen to continue
+   *  their previous park instead of starting a new scenario. */
+  onBack?: () => void;
 }
 
-export function ScenarioSelect({ onSelect }: Props) {
+export function ScenarioSelect({ onSelect, onBack }: Props) {
   const [selected, setSelected] = useState<ScenarioDef | null>(null);
 
   return createPortal(
@@ -82,6 +85,18 @@ export function ScenarioSelect({ onSelect }: Props) {
           </div>
         </div>
       </div>
+
+      {onBack && (
+        <button onClick={onBack} style={{
+          position: 'absolute', top: 24, left: 24,
+          padding: '8px 20px', borderRadius: 10, fontSize: 14,
+          background: 'rgba(255,255,255,0.06)',
+          border: '1px solid rgba(255,255,255,0.25)', color: 'rgba(255,255,255,0.85)',
+          cursor: 'pointer',
+        }}>
+          ← 返回
+        </button>
+      )}
 
       <button disabled={!selected} onClick={() => selected && onSelect(selected)} style={{
         padding: '16px 64px', borderRadius: 12, fontSize: 18, fontWeight: 700,

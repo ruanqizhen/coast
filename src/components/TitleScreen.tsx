@@ -1,18 +1,52 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Compass } from 'lucide-react';
 
-interface Props {
-  onStart: () => void;
+export interface ContinueSummary {
+  parkName: string;
+  money: number;
+  month: number;
+  day: number;
+  stars: number;
 }
 
-export function TitleScreen({ onStart }: Props) {
+interface Props {
+  /** Start a new game (goes to scenario selection). */
+  onStart: () => void;
+  /** Returning player: resume the most recent save in one click. */
+  onContinue?: () => void;
+  /** Summary of the most recent save, shown under the continue button. */
+  continueSummary?: ContinueSummary | null;
+  /** True while the most recent save is still being read from IndexedDB. */
+  continueLoading?: boolean;
+  /** True if this player has started a game before. */
+  returning?: boolean;
+}
+
+export function TitleScreen({ onStart, onContinue, continueSummary, continueLoading, returning }: Props) {
   const [fading, setFading] = useState(false);
 
-  const handleStart = () => {
+  const fadeTo = (action: () => void) => {
+    if (fading) return;
     setFading(true);
-    setTimeout(onStart, 600);
+    setTimeout(action, 600);
   };
+
+  const canContinue = Boolean(returning && onContinue && continueSummary);
+  // Primary action: continue for returning players with a save,
+  // otherwise start a new game. Enter triggers the primary action.
+  const handlePrimary = () => {
+    if (continueLoading) return;
+    fadeTo(canContinue ? onContinue! : onStart);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') handlePrimary();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   return createPortal(
     <div style={{
@@ -69,26 +103,63 @@ export function TitleScreen({ onStart }: Props) {
         主题公园模拟经营游戏
       </p>
 
-      <button onClick={handleStart} style={{
+      <button onClick={handlePrimary} disabled={continueLoading} style={{
         padding: '16px 48px', borderRadius: 14,
         background: 'linear-gradient(135deg, #44BBA4, #2E86AB)',
         border: 'none', color: '#fff', fontSize: 20, fontWeight: 600,
-        cursor: 'pointer', letterSpacing: 1,
+        cursor: continueLoading ? 'wait' : 'pointer', letterSpacing: 1,
         boxShadow: '0 8px 32px rgba(46,134,171,0.4)',
         transition: 'all 0.3s',
         animation: 'anim-fadeUp 0.8s ease-out 0.3s both',
+        opacity: continueLoading ? 0.6 : 1,
       }}
       onMouseEnter={e => { (e.target as HTMLButtonElement).style.transform = 'translateY(-2px) scale(1.05)'; }}
       onMouseLeave={e => { (e.target as HTMLButtonElement).style.transform = 'translateY(0) scale(1)'; }}
       >
-        开始游戏
+        {continueLoading ? '正在读取存档…' : canContinue ? '继续上次公园' : returning ? '选择新场景' : '开始游戏'}
       </button>
+
+      {canContinue && continueSummary && (
+        <p style={{
+          color: 'rgba(255,255,255,0.55)', fontSize: 14, marginTop: 16, marginBottom: 0,
+          animation: 'anim-fadeUp 0.8s ease-out 0.4s both',
+        }}>
+          {continueSummary.parkName} · 第 {continueSummary.month} 月第 {continueSummary.day} 天
+          {' · '}${continueSummary.money.toLocaleString()}
+          {continueSummary.stars > 0 ? ` · ${'★'.repeat(continueSummary.stars)}` : ''}
+        </p>
+      )}
+
+      {returning && !continueLoading && !canContinue && (
+        <p style={{
+          color: 'rgba(255,255,255,0.4)', fontSize: 13, marginTop: 16, marginBottom: 0,
+          animation: 'anim-fadeUp 0.8s ease-out 0.4s both',
+        }}>
+          未找到上次公园的存档
+        </p>
+      )}
+
+      {canContinue && (
+        <button onClick={() => fadeTo(onStart)} style={{
+          marginTop: 20, padding: '10px 28px', borderRadius: 10,
+          background: 'rgba(255,255,255,0.06)',
+          border: '1px solid rgba(255,255,255,0.25)', color: 'rgba(255,255,255,0.85)',
+          fontSize: 15, fontWeight: 500, cursor: 'pointer', letterSpacing: 1,
+          transition: 'all 0.3s',
+          animation: 'anim-fadeUp 0.8s ease-out 0.5s both',
+        }}
+        onMouseEnter={e => { (e.target as HTMLButtonElement).style.background = 'rgba(255,255,255,0.14)'; }}
+        onMouseLeave={e => { (e.target as HTMLButtonElement).style.background = 'rgba(255,255,255,0.06)'; }}
+        >
+          选择新场景
+        </button>
+      )}
 
       <div style={{
         position: 'absolute', bottom: 40,
         color: 'rgba(255,255,255,0.2)', fontSize: 12,
       }}>
-        Press Enter or Click to Start
+        {canContinue ? '按回车继续上次公园' : 'Press Enter or Click to Start'}
       </div>
 
       <style>{`
