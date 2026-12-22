@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useParkState } from '../store/useParkState';
 import { useGameState } from '../store/useGameState';
 import { FACILITIES } from '../config/facilities';
+import { requiresRoadAccess } from '../engine/placementRules';
 import { CONSTANTS } from '../config/constants';
 import type { FacilityType, Category } from '../types';
 import {
@@ -80,6 +81,7 @@ export function BuildBar() {
   const placementMode = useParkState(state => state.placementMode);
   const placementCategory = useParkState(state => state.placementCategory);
   const selectedFacilityToPlace = useParkState(state => state.selectedFacilityToPlace);
+  const placementHint = useParkState(state => state.placementHint);
   const exitPlacementMode = useParkState(state => state.exitPlacementMode);
   const toggleCoasterBuilder = useParkState(state => state.toggleCoasterBuilder);
   const clearCoasterPieces = useParkState(state => state.clearCoasterPieces);
@@ -151,9 +153,18 @@ export function BuildBar() {
     return (
       <div className="hud-panel" style={{ padding: '16px 24px', display: 'flex', alignItems: 'center', gap: 24 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ width: 12, height: 12, borderRadius: '50%', background: 'var(--success-color)', animation: 'anim-pulse 1s infinite' }} />
+          <div style={{ width: 12, height: 12, borderRadius: '50%', background: placementHint ? '#E84855' : 'var(--success-color)', animation: 'anim-pulse 1s infinite' }} />
           <span>正在选择地点: <strong>{name}</strong></span>
           <span style={{ color: 'var(--money-color)' }}>-${typeof cost === 'number' ? cost.toLocaleString() : cost}</span>
+          {placementHint
+            ? <span style={{ color: '#E84855', fontSize: 13 }}>🚧 {placementHint}</span>
+            : placementCategory === 'facility' && FACILITIES[selectedFacilityToPlace as FacilityType] && (
+                <span style={{ color: '#aaa', fontSize: 13 }}>
+                  {requiresRoadAccess(FACILITIES[selectedFacilityToPlace as FacilityType])
+                    ? '需与普通/宽路相邻（员工道路不算）'
+                    : '无需连路'}
+                </span>
+              )}
           {!isRoad && <span style={{ fontSize: 12, opacity: 0.7 }}>按 R 旋转 · 右键取消</span>}
         </div>
         {isRoad ? (

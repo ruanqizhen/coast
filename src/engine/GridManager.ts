@@ -9,6 +9,7 @@ import { CONSTANTS } from '../config/constants';
 import { useParkState } from '../store/useParkState';
 import { useGameState } from '../store/useGameState';
 import { FACILITIES } from '../config/facilities';
+import { requiresRoadAccess, hasRoadAccess, ROAD_ACCESS_HINT } from './placementRules';
 
 export class GridManager {
   private scene: Scene;
@@ -24,6 +25,7 @@ export class GridManager {
   private groundBaseSize: number;
 
   private isDraggingCoaster: boolean = false;
+  private lastRejectMessageAt: number = 0;
   private isDraggingRoad: boolean = false;
   private roadDragCells: Set<string> = new Set();
   private lastRoadCell: { x: number; z: number } | null = null;
@@ -178,9 +180,21 @@ export class GridManager {
   // stacked on top of each other / on roads, and roads paved over
   // facilities, all while the ghost showed green and money was taken.
   private isPlacementValid(gridX: number, gridZ: number, state: ReturnType<typeof useParkState.getState>): boolean {
+    return this.placementIssue(gridX, gridZ, state) === null;
+  }
+
+  /**
+   * Why a placement at this cell would be rejected, or null if it is
+   * allowed. The reason is shown in the placement banner (and as a
+   * message on a rejected click) so a red ghost is never a mystery —
+   * most importantly for the road-access rule: visitor facilities
+   * (rides/shops/restroom/first aid) must sit next to a visitor road.
+   * See placementRules.ts for the rule and its exemptions.
+   */
+  private placementIssue(gridX: number, gridZ: number, state: ReturnType<typeof useParkState.getState>): string | null {
     const selected = state.selectedFacilityToPlace;
-    if (!selected) return false;
-    if (gridX < 0 || gridZ < 0 || gridX >= this.gridSize || gridZ >= this.gridSize) return false;
+    if (!selected) return '未选择设施';
+    if (gridX < 0 || gridZ < 0 || gridX >= this.gridSize || gridZ >= this.gridSize) return '超出公园范围';
 
     const facilityCells = new Set<string>();
     for (const fac of state.facilities) {
@@ -197,23 +211,26 @@ export class GridManager {
     }
 
     if (state.placementCategory === 'road') {
-      if (facilityCells.has(`${gridX},${gridZ}`)) return false;
-      if (state.roads.some(r => r.x === gridX && r.z === gridZ)) return false;
-      return true;
+      if (facilityCells.has(`${gridX},${gridZ}`)) return '这里已有设施，不能铺路';
+      if (state.roads.some(r => r.x === gridX && r.z === gridZ)) return '这里已经有道路了';
+      return null;
     }
-    if (state.placementCategory === 'staff') return true;
+    if (state.placementCategory === 'staff') return null;
 
     const def = FACILITIES[selected as keyof typeof FACILITIES];
-    if (!def) return false;
+    if (!def) return '未选择设施';
     const fp = this.footprint(def.sizeX, def.sizeZ, state.placementRotation);
-    if (gridX + fp.sizeX > this.gridSize || gridZ + fp.sizeZ > this.gridSize) return false;
+    if (gridX + fp.sizeX > this.gridSize || gridZ + fp.sizeZ > this.gridSize) return '超出公园范围';
     const roadCells = new Set(state.roads.map(r => `${r.x},${r.z}`));
     for (let x = gridX; x < gridX + fp.sizeX; x++) {
       for (let z = gridZ; z < gridZ + fp.sizeZ; z++) {
-        if (facilityCells.has(`${x},${z}`) || roadCells.has(`${x},${z}`)) return false;
+        if (facilityCells.has(`${x},${z}`) || roadCells.has(`${x},${z}`)) return '这里已有设施或道路';
       }
     }
-    return true;
+    if (requiresRoadAccess(def) && !hasRoadAccess(state.roads, gridX, gridZ, fp.sizeX, fp.sizeZ)) {
+      return ROAD_ACCESS_HINT;
+    }
+    return null;
   }
 
   private setupInputs() {
@@ -322,7 +339,9 @@ export class GridManager {
           );
           this.pointerBox.isVisible = true;
 
-          const isValid = this.isPlacementValid(gridX, gridZ, state);
+          const issue = this.placementIssue(gridX, gridZ, state);
+          const isValid = issue === null;
+          if (state.placementHint !== issue) state.setPlacementHint(issue);
 
           const pm = this.pointerBox.material as PBRMaterial;
           pm.albedoColor = isValid ? new Color3(0, 1, 0) : new Color3(1, 0, 0);
@@ -378,14 +397,31 @@ export class GridManager {
           if (pointerInfo.event.button !== 0) break;
           if (!state.placementMode || !state.selectedFacilityToPlace || state.coasterBuilderMode) break;
 
-          const mat = this.pointerBox.material as PBRMaterial;
-          if (!this.pointerBox.isVisible || mat.albedoColor.g !== 1) break;
-
           const gp = getGroundPoint();
           if (!gp) break;
 
           const gridX = Math.floor(gp.x / CONSTANTS.CELL_SIZE);
           const gridZ = Math.floor(gp.z / CONSTANTS.CELL_SIZE);
+
+          const issue = this.placementIssue(gridX, gridZ, state);
+          if (issue !== null) {
+            // Rejected clicks used to fail silently (red ghost, no
+            // explanation). Say why, throttled so click-spam does not
+            // flood the message feed.
+            if (state.placementHint !== issue) state.setPlacementHint(issue);
+            const now = Date.now();
+            if (now - this.lastRejectMessageAt > 2000) {
+              this.lastRejectMessageAt = now;
+              useGameState.getState().addMessage({
+                id: `msg_placement_${now}`,
+                text: `🚧 无法放置：${issue}`,
+                priority: 'warning',
+                timestamp: now,
+              });
+              window.dispatchEvent(new CustomEvent('onPlayErrorSound'));
+            }
+            break;
+          }
 
           if (state.placementCategory === 'road') {
             window.dispatchEvent(new CustomEvent('onRoadPlaced', {

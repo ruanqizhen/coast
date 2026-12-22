@@ -17,6 +17,9 @@ interface ParkState {
   selectedFacilityToPlace: FacilityType | StaffType | RoadType | null;
   placementCategory: 'facility' | 'staff' | 'road' | null;
   placementRotation: number; // 0, 90, 180, 270
+  // Why the current ghost position cannot be placed (e.g. no road
+  // access), shown in the placement banner; null when placeable.
+  placementHint: string | null;
   coasterBuilderMode: boolean;
   currentCoasterPieces: CoasterTrackPiece[];
   coasterDragOffset: { dx: number, dz: number, isValid: boolean } | null;
@@ -33,6 +36,7 @@ interface ParkState {
   enterPlacementMode: (type: FacilityType | StaffType | RoadType, category: 'facility' | 'staff' | 'road') => void;
   exitPlacementMode: () => void;
   rotatePlacement: () => void;
+  setPlacementHint: (hint: string | null) => void;
   toggleCoasterBuilder: (active: boolean) => void;
   addCoasterPiece: (piece: CoasterTrackPiece) => void;
   addCoasterPieces: (pieces: CoasterTrackPiece[]) => void;
@@ -70,6 +74,7 @@ export const useParkState = create<ParkState>((set) => ({
   selectedFacilityToPlace: null,
   placementCategory: null,
   placementRotation: 0,
+  placementHint: null,
   coasterBuilderMode: false,
   currentCoasterPieces: [],
   coasterDragOffset: null,
@@ -91,6 +96,7 @@ export const useParkState = create<ParkState>((set) => ({
     placementMode: true,
     selectedFacilityToPlace: type,
     placementCategory: category,
+    placementHint: null,
     coasterBuilderMode: false,
   }),
   exitPlacementMode: () => set({
@@ -98,8 +104,10 @@ export const useParkState = create<ParkState>((set) => ({
     selectedFacilityToPlace: null,
     placementCategory: null,
     placementRotation: 0,
+    placementHint: null,
     coasterBuilderMode: false,
   }),
+  setPlacementHint: (placementHint) => set({ placementHint }),
   rotatePlacement: () => set((state) => ({
     placementRotation: (state.placementRotation + 90) % 360,
   })),

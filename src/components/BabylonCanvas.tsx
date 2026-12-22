@@ -5,6 +5,7 @@ import { Tools } from '@babylonjs/core/Misc/tools.js';
 import { useGameState } from '../store/useGameState';
 import { useParkState } from '../store/useParkState';
 import { FACILITIES } from '../config/facilities';
+import { requiresRoadAccess, hasRoadAccess, ROAD_ACCESS_HINT } from '../engine/placementRules';
 import { CelebrationEffect } from '../engine/CelebrationEffect';
 import type { FacilityType, PlacedFacility } from '../types';
 
@@ -35,6 +36,25 @@ export function BabylonCanvas() {
 
       const def = FACILITIES[id as FacilityType];
       if (!def) return;
+
+      // Road-access rule, enforced again here so no placement path can
+      // charge money for a facility visitors cannot reach. GridManager
+      // already blocks the click; this is the backstop.
+      if (requiresRoadAccess(def)) {
+        const rot = rotation === 90 || rotation === 270;
+        const sizeX = rot ? def.sizeZ : def.sizeX;
+        const sizeZ = rot ? def.sizeX : def.sizeZ;
+        if (!hasRoadAccess(useParkState.getState().roads, x, z, sizeX, sizeZ)) {
+          useGameState.getState().addMessage({
+            id: `msg_placement_${Date.now()}`,
+            text: `🚧 无法放置${def.name}：${ROAD_ACCESS_HINT}`,
+            priority: 'warning',
+            timestamp: Date.now(),
+          });
+          window.dispatchEvent(new CustomEvent('onPlayErrorSound'));
+          return;
+        }
+      }
 
       if (deductMoney(def.buildCost)) {
         const facilityRecord: PlacedFacility = {
