@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { CONSTANTS } from '../config/constants';
 import type { MonthData, WeatherType, LoanState, GameMessage, TicketMode } from '../types';
-import { createDefaultLoan } from '../engine/EconomySystem';
+import { createDefaultLoan, checkInsolvency } from '../engine/EconomySystem';
 
 interface GameState {
   // ── Core ──
@@ -24,6 +24,9 @@ interface GameState {
   ticketMode: TicketMode;
   ticketPrice: number;
   loan: LoanState;
+  /** Consecutive monthly settlements ending negative (bankruptcy grace). */
+  negativeSettlements: number;
+  bankrupt: boolean;
   currentMonthRevenue: number;
   currentMonthExpenses: number;
   historicalData: MonthData[];
@@ -58,6 +61,9 @@ interface GameState {
   setTicketMode: (mode: TicketMode) => void;
   setTicketPrice: (price: number) => void;
   setLoan: (loan: LoanState) => void;
+  /** Judge bankruptcy from the balance after a monthly settlement. */
+  applyInsolvencyCheck: () => void;
+  setInsolvencyState: (negativeSettlements: number, bankrupt: boolean) => void;
   setGridSize: (size: number) => void;
 
   // Messages
@@ -91,6 +97,8 @@ export const useGameState = create<GameState>((set, get) => ({
   ticketMode: 'paid',
   ticketPrice: CONSTANTS.DEFAULT_TICKET_PRICE,
   loan: createDefaultLoan(),
+  negativeSettlements: 0,
+  bankrupt: false,
   currentMonthRevenue: 0,
   currentMonthExpenses: 0,
   historicalData: [],
@@ -188,6 +196,33 @@ export const useGameState = create<GameState>((set, get) => ({
   setTicketMode: (mode) => set({ ticketMode: mode }),
   setTicketPrice: (price) => set({ ticketPrice: price }),
   setLoan: (loan) => set({ loan }),
+  setInsolvencyState: (negativeSettlements, bankrupt) =>
+    set({ negativeSettlements, bankrupt }),
+
+  // Called by App right after the worker's monthly-settlement
+  // deduction lands. Judging only at settlement (not whenever the
+  // balance dips negative mid-month, e.g. shop COGS) is what makes
+  // the grace period predictable: the HUD warning states the exact
+  // deadline, and a loan taken during the grace month only has to
+  // keep the balance >= $0 through the next settlement.
+  applyInsolvencyCheck: () => {
+    const state = get();
+    if (state.bankrupt) return;
+    const next = checkInsolvency(state.money, state.negativeSettlements);
+    if (next.negativeSettlements === state.negativeSettlements && !next.bankrupt) return;
+    // Pause on bankruptcy so the park stops simulating (and stops
+    // spending) behind the game-over screen; App syncs this to the
+    // worker as STOP. Loading a solvent save unpauses again.
+    set({ ...next, ...(next.bankrupt ? { gamePaused: true } : {}) });
+    get().addMessage({
+      id: `msg_insolvency_${Date.now()}`,
+      text: next.bankrupt
+        ? '💸 连续两次月结资金为负，公园破产！'
+        : '⚠️ 月结后资金为负：下一次月结后仍为负将破产，可贷款或拆除设施自救',
+      priority: 'critical',
+      timestamp: Date.now(),
+    });
+  },
   setGridSize: (size) => set({ gridSize: size }),
 
   addMessage: (msg) => set((state) => {

@@ -138,6 +138,36 @@ export function repayLoan(currentLoan: LoanState, amount: number): LoanState {
   };
 }
 
+// ─────────────────────────────────
+// Bankruptcy
+// ─────────────────────────────────
+
+/**
+ * Consecutive monthly settlements ending with a negative balance
+ * before the park is declared bankrupt. The first negative
+ * settlement only starts a grace period (HUD warning; the player
+ * can take a loan, demolish for refunds, or earn their way back);
+ * bankruptcy is judged at the NEXT monthly settlement, and only
+ * if the balance is still negative then. A settlement ending at
+ * >= $0 resets the count, so one bad month never kills a park.
+ */
+export const BANKRUPTCY_NEGATIVE_SETTLEMENTS = 2;
+
+export interface InsolvencyState {
+  /** Consecutive monthly settlements that ended with money < 0. */
+  negativeSettlements: number;
+  bankrupt: boolean;
+}
+
+export function checkInsolvency(money: number, prevNegativeSettlements: number): InsolvencyState {
+  if (money >= 0) return { negativeSettlements: 0, bankrupt: false };
+  const negativeSettlements = prevNegativeSettlements + 1;
+  return {
+    negativeSettlements,
+    bankrupt: negativeSettlements >= BANKRUPTCY_NEGATIVE_SETTLEMENTS,
+  };
+}
+
 export function createDefaultLoan(): LoanState {
   return {
     principal: 0,

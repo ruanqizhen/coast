@@ -12,6 +12,7 @@ import { VisitorInfoCard } from './components/VisitorInfoCard';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { TitleScreen } from './components/TitleScreen';
 import { ScenarioSelect } from './components/ScenarioSelect';
+import { BankruptcyOverlay } from './components/BankruptcyOverlay';
 import { saveManager } from './engine/SaveSystem';
 import { CONSTANTS } from './config/constants';
 import { FACILITIES } from './config/facilities';
@@ -65,7 +66,10 @@ export function App() {
       staff: Object.values(pState.staff).map(s => ({ id: s.id, type: s.type, zone: s.patrolZone, pos: s.pos })),
       research: { monthlyBudget: gState.monthlyResearchBudget, accumulatedPoints: gState.researchPoints, unlocked: gState.unlockedTechs },
       visitors: Object.values(pState.visitors),
-      economy: { loan: gState.loan, historicalData: gState.historicalData },
+      economy: {
+        loan: gState.loan, historicalData: gState.historicalData,
+        negativeSettlements: gState.negativeSettlements, bankrupt: gState.bankrupt,
+      },
       weather: gState.weather,
       nextWeather: gState.nextWeather
     };
@@ -139,6 +143,11 @@ export function App() {
         gState.setRating(payload);
       } else if (type === 'ECONOMY_UPDATE') {
         gState.addMoney(payload.amount, payload.reason);
+        // Bankruptcy is judged on the balance right after the
+        // monthly settlement deduction (see EconomySystem).
+        if (payload.reason === 'monthly') {
+          useGameState.getState().applyInsolvencyCheck();
+        }
         if (payload.amount > 0 && payload.reason) {
           const center = useGameState.getState().gridSize / 2 * CONSTANTS.CELL_SIZE;
           window.dispatchEvent(new CustomEvent('onIncomePopup', { detail: { amount: payload.amount, x: center, z: center } }));
@@ -309,7 +318,8 @@ export function App() {
 
      const handleGameLoaded = (e: any) => {
          const data = e.detail;
-         
+         const wasBankrupt = useGameState.getState().bankrupt;
+
          // Hydrate useGameState
          useGameState.setState({
             parkName: data.park.name || '我的海岸公园',
@@ -323,6 +333,14 @@ export function App() {
             speed: data.park.settings.speedMultiplier,
             loan: data.economy.loan,
             historicalData: data.economy.historicalData,
+            // Saves from before bankruptcy existed have neither field:
+            // they load solvent with a fresh grace count, even if the
+            // saved balance is negative (next settlement starts grace).
+            negativeSettlements: data.economy.negativeSettlements ?? 0,
+            bankrupt: data.economy.bankrupt ?? false,
+            // Bankruptcy paused the sim; loading a solvent save is
+            // the way out, so resume. A bankrupt save stays paused.
+            ...(wasBankrupt && !data.economy.bankrupt ? { gamePaused: false } : {}),
             monthlyResearchBudget: data.research.monthlyBudget,
             researchPoints: data.research.accumulatedPoints,
             unlockedTechs: data.research.unlocked,
@@ -498,6 +516,7 @@ export function App() {
         // Apply scenario conditions
         const gs = useGameState.getState();
         gs.setGridSize(sc.startGridSize);
+        gs.setInsolvencyState(0, false);
         if (sc.startLoan > 0) {
           gs.setLoan({ principal: sc.startLoan, monthlyRate: CONSTANTS.LOAN_MONTHLY_RATE, maxLoan: CONSTANTS.MAX_LOAN });
         }
@@ -511,6 +530,9 @@ export function App() {
         }
         setGameStarted(true);
       }} />}
+
+      {/* Bankruptcy game-over screen */}
+      {useGameState(s => s.bankrupt) && <BankruptcyOverlay />}
 
       {/* Tutorial overlay */}
       {!showTitle && !showScenarioSelect && showTutorial && <TutorialOverlay onClose={() => { setShowTutorial(false); useGameState.setState({ gamePaused: false }); }} />}
