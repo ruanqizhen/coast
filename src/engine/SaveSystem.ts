@@ -87,7 +87,16 @@ export class SaveSystem {
     try {
       const lastId = localStorage.getItem('coast_last_save');
       if (lastId) {
-        return await this.load(lastId);
+        const data = await this.load(lastId);
+        if (data) return data;
+        // Pointer is stale (e.g. that save was deleted): fall
+        // through to the newest save actually in IndexedDB so
+        // "continue last park" still finds the autosave.
+      }
+      const saves = await this.listSaves();
+      saves.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      if (saves.length > 0) {
+        return await this.load(saves[0].id);
       }
     } catch { /* ignore */ }
     return null;

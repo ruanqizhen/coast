@@ -21,6 +21,9 @@ let currentSpeed = 1;
 let paused = false;
 let pauseStartedAt = 0;
 let simFrameCount = 0;
+let simPostCount = 0;
+// Dirty visitors accumulated between SIM_UPDATE posts (see startLoops).
+let pendingDirtyVisitors: Record<string, Visitor> = {};
 const SIM_FPS = 10;
 
 let visitors: Record<string, Visitor> = {};
@@ -257,6 +260,7 @@ self.onmessage = (e) => {
       for (const vId in visitorTimeouts) clearVisitorTimeouts(vId);
       removedVisitors.length = 0;
       newVisitorIds.clear();
+      pendingDirtyVisitors = {};
       // Visitors saved mid-ride/queue/eating have no live timers after
       // a load and would stay stuck in that state forever.
       visitors = payload.visitors ? payload.visitors.reduce((acc: any, v: any) => ({
@@ -458,12 +462,22 @@ function startLoops() {
   if (simInterval === null) {
     simInterval = self.setInterval(() => {
       simFrameCount++;
-      const dirtyVisitors: Record<string, Visitor> = {};
-      simulateFrame(dirtyVisitors);
+      simulateFrame(pendingDirtyVisitors);
+      // Post at most SIM_FPS updates per real second. At x4 the sim
+      // runs 40 frames/s; posting every frame meant 40 structured
+      // clones + zustand setState + full visitor-loop renders per
+      // second on the main thread, which froze the UI once a few
+      // hundred visitors were in the park (playtest 2026-12-20:
+      // main thread unresponsive at ~370 visitors). Dirty visitors
+      // accumulate between posts, so no update is lost.
+      if (simFrameCount % currentSpeed !== 0) return;
+      simPostCount++;
+      const dirtyVisitors = pendingDirtyVisitors;
+      pendingDirtyVisitors = {};
       // Delta sync only marks visitors whose position/state changed, so
       // needs/satisfaction/money of stationary (queuing/riding/eating)
       // visitors go stale in the UI. Full-sync once a second.
-      if (simFrameCount % SIM_FPS === 0) {
+      if (simPostCount % SIM_FPS === 0) {
         for (const id in visitors) dirtyVisitors[id] = visitors[id];
       }
       // Mark newly created visitors as dirty
@@ -537,18 +551,31 @@ function simulateDayTick() {
 // Visitor Spawning (PRD §5.2.6)
 // ═══════════════════════════════════
 // Spawning is decoupled from the day tick and runs per real minute
-// (see startLoops). Base rate is (rating / 100) * 70 visitors/min, so:
-//   rating 50, sunny, paid $10: 35 * 1.2 * 0.92 ≈ 39/min
-//   rating 90, sunny, paid $10: 63 * 1.2 * 0.92 ≈ 70/min
-// With a ~3-6 min visitor lifetime that sustains roughly 120-230
-// visitors at rating 50 and 210-420 at rating 90, and reaches the
-// 1-star threshold (50 visitors) within the first few minutes at x1.
-// Ticket revenue stays sane: ~39/min * $10 ≈ $390 per game day at
-// rating 50, vs ~120/min the old 1s-day rate spawned at paid entry
-// (~$1,200/min in tickets alone).
+// (see startLoops). Base rate is (rating / 100) * 30 visitors/min,
+// scaled by how much there is to do: total ride appeal gates inflow
+// (factor 0.1 for an empty park, ~0.42 with one merry-go-round,
+// 1.0 once appeal reaches ~126, e.g. merry-go-round + pirate ship
+// + bumper cars). Playtest (2026-12-20, scratch scenario, one ride)
+// showed the old rate — (rating/100)*70 with no appeal gate —
+// printing money: ~39 visitors/day at rating 50, ~$700/day revenue
+// against ~$615/month of expenses, $10,254 and 368 visitors by
+// day 13, and an empty park still earned $10/visitor in tickets.
+// With the gate, a starter park at rating 50, sunny, $6 ticket
+// draws ~7 visitors/day, and inflow grows as
+// the player builds more rides — the core tycoon loop.
 function spawnRatePerMinute(): number {
   // Base rate scales with satisfaction
-  let spawnRate = (rating / 100) * 70;
+  let spawnRate = (rating / 100) * 30;
+
+  // Appeal gate: visitors come for rides, not for an empty field.
+  let rideAppeal = 0;
+  for (const fac of facilities) {
+    const def = FACILITIES[fac.typeId];
+    if (def && (def.category === 'thrill' || def.category === 'gentle') && !fac.breakdown) {
+      rideAppeal += def.appeal || 0;
+    }
+  }
+  spawnRate *= Math.min(1, 0.1 + rideAppeal / 140);
 
   // Weather modifier
   spawnRate *= (CONSTANTS.WEATHER_VISITOR_MULT[weather] || 1.0);
@@ -603,7 +630,7 @@ function createVisitor() {
     targetFacilityId: null,
     state: 'entering',
     needs: { hunger: 80, thirst: 80, toilet: 10, fatigue: 10, nausea: 0, fun: 70 },
-    money: (isVIP ? 80 : CONSTANTS.VISITOR_MIN_MONEY) + Math.random() * (CONSTANTS.VISITOR_MAX_MONEY - CONSTANTS.VISITOR_MIN_MONEY),
+    money: (isVIP ? 50 : CONSTANTS.VISITOR_MIN_MONEY) + Math.random() * (CONSTANTS.VISITOR_MAX_MONEY - CONSTANTS.VISITOR_MIN_MONEY),
     satisfaction: 60,
     isVIP,
     ageGroup,
@@ -777,7 +804,7 @@ function updateSatisfaction() {
 
   // 2. Cleanliness (inverse of vomit + trash density)
   const dirtyCount = Object.keys(vomitPoints).length + Object.keys(trashPoints).length;
-  satCleanliness = Math.max(0, 100 - dirtyCount * 3);
+  satCleanliness = Math.max(0, 100 - dirtyCount * 1.5);
 
   // 3. Environment (Scenery boost)
   let totalEnvBoost = 0;
@@ -791,7 +818,7 @@ function updateSatisfaction() {
     }
   }
   // Environment score based on scenery density and maintenance
-  satEnvironment = Math.min(100, (sceneryCount * 5) + (totalEnvBoost / Math.max(1, sceneryCount / 2)));
+  satEnvironment = Math.min(100, 25 + (sceneryCount * 5) + (totalEnvBoost / Math.max(1, sceneryCount / 2)));
 
   // 4. Value for money
   satValue = ticketPrice > 0 ? Math.max(20, 80 - ticketPrice * 2) : 70;
@@ -800,7 +827,7 @@ function updateSatisfaction() {
   const staffCount = Object.keys(staff).length;
   const cleanerCount = Object.values(staff).filter(s => s.type === 'cleaner').length;
   const entertainerCount = Object.values(staff).filter(s => s.type === 'entertainer').length;
-  satService = Math.min(100, (cleanerCount * 15) + (entertainerCount * 20) + (staffCount * 5));
+  satService = Math.min(100, 15 + (cleanerCount * 15) + (entertainerCount * 20) + (staffCount * 5));
 
   // Balanced PRD weights with environment included
   rating = Math.floor(
@@ -922,7 +949,15 @@ function applyIntelligentPricing() {
 let lastSpatialRebuild = 0;
 
 function simulateFrame(dirtyVisitors?: Record<string, Visitor>) {
-  const dt = 0.1 / currentSpeed;
+  // Each sim frame advances 0.1s of game time regardless of speed:
+  // the frame interval is 100ms/currentSpeed of real time, so at x4
+  // frames arrive 4x as often and needs must decay 4x as fast in
+  // real time. dt = 0.1/currentSpeed did the opposite — visitor
+  // lifetime in real seconds was identical at x1 and x4 while spawn
+  // rate scaled with speed, so x4 inflated the concurrent visitor
+  // count ~4x and star thresholds (50/150/300 visitors) collapsed:
+  // a one-ride park hit 213 visitors / 2 stars by day 5 at x4.
+  const dt = 0.1;
   if (Date.now() - lastSpatialRebuild > 2000) {
     rebuildSpatialIndex();
     lastSpatialRebuild = Date.now();
@@ -1035,8 +1070,9 @@ function simulateVisitors(dt: number, dirtyVisitors?: Record<string, Visitor>) {
         break;
 
       case 'queuing': {
-        // Check patience
-        const waitTime = (now - v.queueStartTime) / 1000;
+        // Check patience (patience is in game seconds; waitTime is
+        // real seconds, so scale it by the current speed)
+        const waitTime = ((now - v.queueStartTime) / 1000) * currentSpeed;
         if (waitTime > v.patience) {
           v.state = 'idle';
           v.satisfaction -= 5;
@@ -1150,7 +1186,9 @@ function handleVisitorDecision(v: Visitor) {
  * If unlocked, the decision interval for visitors is slightly reduced globally.
  */
 function getDecisionFrequency(): number {
-    return unlockedTechs.includes('ops_1') ? 2000 : 3000;
+    // Real milliseconds between decisions; divide by speed so the
+    // interval is 3s of game time at every speed.
+    return (unlockedTechs.includes('ops_1') ? 2000 : 3000) / currentSpeed;
 }
 
 function seekFacilityOfType(v: Visitor, typeId: string): boolean {
@@ -1477,7 +1515,7 @@ function simulateStaff(dt: number) {
       if (s.restingUntil > now) continue;
       s.energy = Math.max(0, s.energy - 0.05 * dt);
       if (s.energy <= 0) {
-        s.restingUntil = now + CONSTANTS.ENTERTAINER_REST_DURATION;
+        s.restingUntil = now + CONSTANTS.ENTERTAINER_REST_DURATION / currentSpeed;
         s.energy = 100;
         s.targetPos = null;
         continue;
@@ -1555,7 +1593,7 @@ function findStaffWork(s: Staff, now: number) {
 
     case 'mechanic': {
       // Check if inspection is due
-      if (now - s.lastInspectionTime > CONSTANTS.MECHANIC_INSPECT_INTERVAL) {
+      if (now - s.lastInspectionTime > CONSTANTS.MECHANIC_INSPECT_INTERVAL / currentSpeed) {
         // Find broken facilities in zone
         const broken = facilities.filter(f =>
           f.breakdown && isInPatrolZone(s, f.x * CONSTANTS.CELL_SIZE, f.z * CONSTANTS.CELL_SIZE)

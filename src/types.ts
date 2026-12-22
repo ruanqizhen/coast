@@ -263,6 +263,8 @@ export interface SaveData {
     name: string;
     size: number;
     money: number;
+    /** Sandbox unlimited money; absent in saves from before it existed. */
+    unlimitedMoney?: boolean;
     date: { day: number; month: number };
     rating: number;
     stars: number;
@@ -284,6 +286,9 @@ export interface SaveData {
   economy: {
     loan: LoanState;
     historicalData: MonthData[];
+    /** Bankruptcy grace state; absent in saves from before it existed. */
+    negativeSettlements?: number;
+    bankrupt?: boolean;
   };
   weather: WeatherType;
   nextWeather: WeatherType;

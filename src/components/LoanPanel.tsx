@@ -10,30 +10,41 @@ interface Props {
 export function LoanPanel({ onClose }: Props) {
   const loan = useGameState(state => state.loan);
   const money = useGameState(state => state.money);
+  const negativeSettlements = useGameState(state => state.negativeSettlements);
   const addMoney = useGameState(state => state.addMoney);
   const setLoan = useGameState(state => state.setLoan);
 
   const [loanAmount, setLoanAmount] = useState(1000);
   const [repayAmount, setRepayAmount] = useState(500);
 
-  const canBorrow = loan.principal + loanAmount <= loan.maxLoan;
-  const canRepay = repayAmount > 0 && repayAmount <= Math.min(money, loan.principal);
+  // Remaining credit can be < the $500 slider step (interest accrues
+  // onto the principal monthly) or zero; borrowing the clamped
+  // remainder must still work, since a loan is the bankruptcy
+  // grace-period rescue path.
+  const remainingCredit = Math.max(0, loan.maxLoan - loan.principal);
+  const effectiveLoanAmount = Math.min(loanAmount, remainingCredit);
+  const canBorrow = effectiveLoanAmount > 0;
+  // Same clamp for repayment: the $500 default exceeds a small
+  // balance/principal, which used to leave 还款 permanently disabled
+  // while the slider showed the clamped value.
+  const effectiveRepayAmount = Math.max(0, Math.min(repayAmount, money, loan.principal));
+  const canRepay = effectiveRepayAmount > 0;
   const monthlyInterest = loan.principal * loan.monthlyRate;
 
   const handleBorrow = () => {
     if (!canBorrow) return;
-    addMoney(loanAmount, 'loan');
-    setLoan({ ...loan, principal: loan.principal + loanAmount });
+    addMoney(effectiveLoanAmount, 'loan');
+    setLoan({ ...loan, principal: loan.principal + effectiveLoanAmount });
     useGameState.getState().addMessage({
       id: `msg_${Date.now()}`,
-      text: `💰 成功贷款 $${loanAmount}`,
+      text: `💰 成功贷款 $${effectiveLoanAmount}`,
       priority: 'info',
       timestamp: Date.now(),
     });
   };
 
   const handleRepay = () => {
-    const actual = Math.min(repayAmount, loan.principal, money);
+    const actual = effectiveRepayAmount;
     if (actual <= 0) return;
     addMoney(-actual, 'loan_repay');
     setLoan({ ...loan, principal: loan.principal - actual });
@@ -85,17 +96,29 @@ export function LoanPanel({ onClose }: Props) {
           </div>
         </div>
 
+        {money < 0 && (
+          <div style={{
+            background: 'rgba(232,72,85,0.15)', border: '1px solid rgba(232,72,85,0.5)',
+            borderRadius: 8, padding: '10px 14px', fontSize: 13, lineHeight: 1.6, color: '#ffb3ba',
+          }}>
+            {negativeSettlements > 0
+              ? '⚠️ 宽限期中：借款把资金拉回正数，并撑过下一次月结，即可避免破产。'
+              : '⚠️ 资金为负：借款可以先把资金拉回正数。'}
+          </div>
+        )}
+
         {/* Borrow */}
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <ArrowDownCircle size={20} color="#44BBA4" />
           <span style={{ flex: 1 }}>借款金额</span>
           <input
-            type="range" min={500} max={loan.maxLoan - loan.principal} step={500}
-            value={loanAmount}
+            type="range" min={Math.min(500, remainingCredit)} max={remainingCredit} step={500}
+            value={effectiveLoanAmount}
+            disabled={remainingCredit <= 0}
             onChange={e => setLoanAmount(Number(e.target.value))}
             style={{ width: 120, accentColor: '#44BBA4' }}
           />
-          <span style={{ width: 60, textAlign: 'right', color: '#44BBA4', fontWeight: 600 }}>${loanAmount}</span>
+          <span style={{ width: 60, textAlign: 'right', color: '#44BBA4', fontWeight: 600 }}>${effectiveLoanAmount}</span>
           <button
             disabled={!canBorrow}
             onClick={handleBorrow}
@@ -109,19 +132,30 @@ export function LoanPanel({ onClose }: Props) {
             借款
           </button>
         </div>
+        {remainingCredit <= 0 && (
+          <div style={{ fontSize: 12, color: '#E84855', textAlign: 'center' }}>
+            贷款额度已用完，无法再借款
+          </div>
+        )}
 
-        {/* Repay */}
-        {loan.principal > 0 && (
+        {/* Repay (impossible while the balance is negative: the
+            slider max would be negative) */}
+        {loan.principal > 0 && money <= 0 && (
+          <div style={{ fontSize: 12, color: '#999', textAlign: 'center' }}>
+            当前资金不足，暂无法还款
+          </div>
+        )}
+        {loan.principal > 0 && money > 0 && (
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             <ArrowUpCircle size={20} color="#E84855" />
             <span style={{ flex: 1 }}>还款金额</span>
             <input
               type="range" min={100} max={Math.min(money, loan.principal)} step={100}
-              value={Math.min(repayAmount, Math.min(money, loan.principal))}
+              value={effectiveRepayAmount}
               onChange={e => setRepayAmount(Number(e.target.value))}
               style={{ width: 120, accentColor: '#E84855' }}
             />
-            <span style={{ width: 60, textAlign: 'right', color: '#E84855', fontWeight: 600 }}>${repayAmount}</span>
+            <span style={{ width: 60, textAlign: 'right', color: '#E84855', fontWeight: 600 }}>${effectiveRepayAmount}</span>
             <button
               disabled={!canRepay}
               onClick={handleRepay}

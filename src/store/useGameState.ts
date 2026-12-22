@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { CONSTANTS } from '../config/constants';
 import type { MonthData, WeatherType, LoanState, GameMessage, TicketMode } from '../types';
-import { createDefaultLoan } from '../engine/EconomySystem';
+import { createDefaultLoan, checkInsolvency } from '../engine/EconomySystem';
 
 interface GameState {
   // ── Core ──
   money: number;
+  /** Sandbox: balance is a sentinel that never moves; HUD shows ∞. */
+  unlimitedMoney: boolean;
   day: number;
   month: number;
   rating: number;
@@ -24,6 +26,9 @@ interface GameState {
   ticketMode: TicketMode;
   ticketPrice: number;
   loan: LoanState;
+  /** Consecutive monthly settlements ending negative (bankruptcy grace). */
+  negativeSettlements: number;
+  bankrupt: boolean;
   currentMonthRevenue: number;
   currentMonthExpenses: number;
   historicalData: MonthData[];
@@ -42,6 +47,7 @@ interface GameState {
 
   // ── Actions ──
   addMoney: (amount: number, reason?: string) => void;
+  setUnlimitedMoney: (unlimited: boolean) => void;
   deductMoney: (amount: number) => boolean;
   advanceDay: () => void;
   setSpeed: (speed: number) => void;
@@ -58,6 +64,9 @@ interface GameState {
   setTicketMode: (mode: TicketMode) => void;
   setTicketPrice: (price: number) => void;
   setLoan: (loan: LoanState) => void;
+  /** Judge bankruptcy from the balance after a monthly settlement. */
+  applyInsolvencyCheck: () => void;
+  setInsolvencyState: (negativeSettlements: number, bankrupt: boolean) => void;
   setGridSize: (size: number) => void;
 
   // Messages
@@ -76,6 +85,7 @@ const IS_DEBUG = false;
 
 export const useGameState = create<GameState>((set, get) => ({
   money: IS_DEBUG ? 100000 : CONSTANTS.STARTING_MONEY,
+  unlimitedMoney: false,
   gridSize: CONSTANTS.GRID_SIZE,
   day: 1,
   month: 1,
@@ -89,12 +99,17 @@ export const useGameState = create<GameState>((set, get) => ({
   nextWeather: 'cloudy',
   
   ticketMode: 'paid',
-  ticketPrice: 10,
+  ticketPrice: CONSTANTS.DEFAULT_TICKET_PRICE,
   loan: createDefaultLoan(),
+  negativeSettlements: 0,
+  bankrupt: false,
   currentMonthRevenue: 0,
   currentMonthExpenses: 0,
   historicalData: [],
-  monthlyResearchBudget: 500,
+  // $300/month = 30 research points: first tech in about a month.
+  // ($500 was a quarter of the scratch scenario's starting money,
+  // charged at the first month-end whether the player opted in or not.)
+  monthlyResearchBudget: 300,
   researchPoints: IS_DEBUG ? 1000 : 0,
   unlockedTechs: IS_DEBUG 
     ? ['thrill_1', 'thrill_2', 'gentle_1', 'gentle_2', 'service_1', 'service_2', 'service_3', 'ops_1', 'ops_2'] 
@@ -109,8 +124,16 @@ export const useGameState = create<GameState>((set, get) => ({
   // updates (monthly settlement, shop COGS) ARE expenses. Previously
   // every positive amount counted as revenue and no negative amount
   // counted as an expense, so DataDashboard/history were plainly wrong.
+  setUnlimitedMoney: (unlimitedMoney) => set({ unlimitedMoney }),
+
+  // Sandbox (unlimitedMoney): the balance itself never moves — no
+  // build/road/staff/coaster/expansion cost, monthly settlement,
+  // shop COGS or loan repayment can drain it, and income/refunds do
+  // not inflate it — so it can never run out or go negative. The
+  // monthly revenue/expense counters still update, so the data
+  // dashboard and history keep showing what the park earns/spends.
   addMoney: (amount, reason) => set((state) => ({
-    money: state.money + amount,
+    money: state.unlimitedMoney ? state.money : state.money + amount,
     currentMonthRevenue: amount > 0 && reason !== 'loan' && reason !== 'demolish'
       ? state.currentMonthRevenue + amount
       : state.currentMonthRevenue,
@@ -121,6 +144,10 @@ export const useGameState = create<GameState>((set, get) => ({
 
   deductMoney: (amount) => {
     const state = get();
+    if (state.unlimitedMoney) {
+      set({ currentMonthExpenses: state.currentMonthExpenses + amount });
+      return true;
+    }
     if (state.money >= amount) {
       set({
         money: state.money - amount,
@@ -144,8 +171,9 @@ export const useGameState = create<GameState>((set, get) => ({
       // Research was deducted in full even when the park could not
       // pay (money went negative, full points still granted). Pay
       // only what is available; points scale with the amount paid.
-      const researchPaid = Math.min(
-        state.monthlyResearchBudget, Math.max(0, state.money));
+      const researchPaid = state.unlimitedMoney
+        ? state.monthlyResearchBudget
+        : Math.min(state.monthlyResearchBudget, Math.max(0, state.money));
       historicalData.push({
         monthIndex: state.month,
         revenue: state.currentMonthRevenue,
@@ -166,7 +194,7 @@ export const useGameState = create<GameState>((set, get) => ({
         currentMonthExpenses: 0,
         historicalData,
         researchPoints: rp,
-        money: state.money - researchPaid,
+        money: state.unlimitedMoney ? state.money : state.money - researchPaid,
       };
     }
     return { day: nextDay, month: nextMonth };
@@ -185,6 +213,33 @@ export const useGameState = create<GameState>((set, get) => ({
   setTicketMode: (mode) => set({ ticketMode: mode }),
   setTicketPrice: (price) => set({ ticketPrice: price }),
   setLoan: (loan) => set({ loan }),
+  setInsolvencyState: (negativeSettlements, bankrupt) =>
+    set({ negativeSettlements, bankrupt }),
+
+  // Called by App right after the worker's monthly-settlement
+  // deduction lands. Judging only at settlement (not whenever the
+  // balance dips negative mid-month, e.g. shop COGS) is what makes
+  // the grace period predictable: the HUD warning states the exact
+  // deadline, and a loan taken during the grace month only has to
+  // keep the balance >= $0 through the next settlement.
+  applyInsolvencyCheck: () => {
+    const state = get();
+    if (state.bankrupt) return;
+    const next = checkInsolvency(state.money, state.negativeSettlements);
+    if (next.negativeSettlements === state.negativeSettlements && !next.bankrupt) return;
+    // Pause on bankruptcy so the park stops simulating (and stops
+    // spending) behind the game-over screen; App syncs this to the
+    // worker as STOP. Loading a solvent save unpauses again.
+    set({ ...next, ...(next.bankrupt ? { gamePaused: true } : {}) });
+    get().addMessage({
+      id: `msg_insolvency_${Date.now()}`,
+      text: next.bankrupt
+        ? '💸 连续两次月结资金为负，公园破产！'
+        : '⚠️ 月结后资金为负：下一次月结后仍为负将破产，可贷款或拆除设施自救',
+      priority: 'critical',
+      timestamp: Date.now(),
+    });
+  },
   setGridSize: (size) => set({ gridSize: size }),
 
   addMessage: (msg) => set((state) => {
