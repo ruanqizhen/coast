@@ -32,6 +32,15 @@ export function App() {
   const [showTutorial, setShowTutorial] = useState(() => {
     try { return localStorage.getItem('coast_tutorial_done') !== 'true'; } catch { return true; }
   });
+  // The simulation must not run behind the title/scenario screens:
+  // playtest showed visitors spawning and paying ticket income into
+  // an empty park before the player had even chosen a scenario
+  // (21 visitors / +$70 by game start), and those visitors carried
+  // into the scenario. Returning players skip the title and start
+  // immediately, as before.
+  const [gameStarted, setGameStarted] = useState(() => {
+    try { return localStorage.getItem('coast_returning') === 'true'; } catch { return false; }
+  });
 
   // ═══════════════════════════════════
   // Auto-save every 5 minutes (PRD §8.6)
@@ -170,13 +179,27 @@ export function App() {
       });
     };
 
-    // Explicitly start the simulation
-    workerRef.current.postMessage({ type: 'START' });
-
+    // Simulation starts only once a scenario is chosen (or
+    // immediately for returning players who skip the title).
+    // See gameStarted above.
     return () => {
       workerRef.current?.terminate();
     };
-  }, []); 
+  }, []);
+
+  useEffect(() => {
+    if (gameStarted && workerRef.current) {
+      workerRef.current.postMessage({ type: 'START' });
+    }
+  }, [gameStarted]);
+
+  // Pause while the tutorial overlay is up so the park doesn't run
+  // unattended while a new player reads it.
+  useEffect(() => {
+    if (gameStarted && showTutorial && !showTitle && !showScenarioSelect) {
+      useGameState.setState({ gamePaused: true });
+    }
+  }, [gameStarted, showTutorial, showTitle, showScenarioSelect]);
 
   // Setup event listener for facility updates to update zustand
   useEffect(() => {
@@ -395,6 +418,7 @@ export function App() {
 
   // Sync state to worker when paused/speed changes
   useEffect(() => {
+    if (!gameStarted) return;
     if (workerRef.current) {
       if (gamePaused) {
         workerRef.current.postMessage({ type: 'STOP' });
@@ -404,7 +428,7 @@ export function App() {
     }
     // Sync speed to SceneManager for day/night cycle
     window.dispatchEvent(new CustomEvent('onSpeedChange', { detail: gamePaused ? 0 : speed }));
-  }, [speed, gamePaused]);
+  }, [speed, gamePaused, gameStarted]);
 
   // Sync facilities to worker
   useEffect(() => {
@@ -485,10 +509,11 @@ export function App() {
         if (workerRef.current) {
           workerRef.current.postMessage({ type: 'SET_SCENARIO', payload: sc });
         }
+        setGameStarted(true);
       }} />}
 
       {/* Tutorial overlay */}
-      {!showTitle && !showScenarioSelect && showTutorial && <TutorialOverlay onClose={() => setShowTutorial(false)} />}
+      {!showTitle && !showScenarioSelect && showTutorial && <TutorialOverlay onClose={() => { setShowTutorial(false); useGameState.setState({ gamePaused: false }); }} />}
 
       {/* Auto-save indicator */}
       {isSaving && (
