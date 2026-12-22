@@ -1,9 +1,16 @@
-import { Scene, MeshBuilder, PBRMaterial, Color3, Vector3, Mesh, TransformNode } from '@babylonjs/core';
+import { Scene, MeshBuilder, PBRMaterial, Color3, Vector3, Mesh, TransformNode, Matrix, Quaternion } from '@babylonjs/core';
 import { useParkState } from '../store/useParkState';
 import { ObjectPool } from './ObjectPool';
 import { LODManager } from './LODManager';
 import { VisualEffectsManager } from './VisualEffectsManager';
-import type { Visitor, Staff, VomitPoint, StaffType } from '../types';
+import type { Visitor, Staff, VomitPoint, TrashPoint, StaffType } from '../types';
+
+// Trash piles are drawn as thin instances of one merged mesh (a single
+// draw call), capped so a neglected park cannot grow the instance
+// buffer without bound. Points beyond the cap stay simulated (they
+// still hurt cleanliness and cleaners still target them); they simply
+// are not drawn until older piles are cleaned up.
+const MAX_RENDERED_TRASH = 300;
 
 // Predefined clothing palettes for randomized visitor variety
 const SHIRT_COLORS = [
@@ -51,6 +58,8 @@ export class EntityManager {
   private staffNodes: Record<string, TransformNode> = {};
   private vomitMeshes: Record<string, Mesh> = {};
   private vomitPool: ObjectPool<Mesh>;
+  private trashMesh: Mesh;
+  private trashSignature: string = '';
 
   private vomitMat: PBRMaterial;
 
@@ -79,10 +88,13 @@ export class EntityManager {
       200
     );
 
+    this.trashMesh = this.createTrashMesh(scene);
+
     // Subscribe: only react when specific slices change
     let prevVisitors: any = null;
     let prevStaff: any = null;
     let prevVomit: any = null;
+    let prevTrash: any = null;
     useParkState.subscribe((state) => {
       if (state.visitors !== prevVisitors) {
         prevVisitors = state.visitors;
@@ -96,7 +108,89 @@ export class EntityManager {
         prevVomit = state.vomitPoints;
         this.updateVomitPoints(state.vomitPoints);
       }
+      if (state.trashPoints !== prevTrash) {
+        prevTrash = state.trashPoints;
+        this.updateTrashPoints(state.trashPoints);
+      }
     });
+    // Draw whatever already exists (e.g. manager created after load).
+    this.updateTrashPoints(useParkState.getState().trashPoints);
+  }
+
+  /**
+   * One merged "crumpled litter" pile: a flattened icosahedron plus two
+   * scraps of paper/card. Rendered via thin instances, so every pile in
+   * the park costs one draw call total. Light warm-grey with a touch of
+   * emissive so piles read against both grass and grey roads.
+   */
+  private createTrashMesh(scene: Scene): Mesh {
+    const ball = MeshBuilder.CreatePolyhedron('trash_ball', { type: 3, size: 0.46, flat: true }, scene);
+    ball.scaling = new Vector3(1, 0.55, 1);
+    ball.position.y = 0.18;
+    const scrapA = MeshBuilder.CreateBox('trash_scrap_a', { width: 0.48, height: 0.08, depth: 0.34 }, scene);
+    scrapA.position = new Vector3(0.4, 0.04, 0.18);
+    scrapA.rotation.y = 0.6;
+    const scrapB = MeshBuilder.CreateBox('trash_scrap_b', { width: 0.36, height: 0.07, depth: 0.27 }, scene);
+    scrapB.position = new Vector3(-0.38, 0.03, -0.2);
+    scrapB.rotation.y = -0.9;
+    for (const part of [ball, scrapA, scrapB]) part.bakeCurrentTransformIntoVertices();
+
+    const mesh = Mesh.MergeMeshes([ball, scrapA, scrapB], true, true) ?? ball;
+    mesh.name = 'trash_piles';
+    const mat = new PBRMaterial('trashMat', scene);
+    mat.albedoColor = new Color3(0.85, 0.8, 0.68);
+    mat.emissiveColor = new Color3(0.1, 0.085, 0.05);
+    mat.roughness = 0.95;
+    mat.metallic = 0;
+    mat.environmentIntensity = 0.05;
+    mesh.material = mat;
+    mesh.isPickable = false;
+    // Instances span the whole park while the source mesh sits at the
+    // origin; without this, frustum culling would hide every pile
+    // whenever the origin leaves the screen.
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.thinInstanceCount = 0;
+    return mesh;
+  }
+
+  private updateTrashPoints(trashPoints: Record<string, TrashPoint>) {
+    // The worker re-sends the whole record on every SIM_UPDATE, so skip
+    // rebuilding the instance buffer unless the set actually changed
+    // (a pile appeared or a cleaner removed one). Pile positions and
+    // amounts never change after generation.
+    const ids = Object.keys(trashPoints).sort();
+    const signature = ids.join('|');
+    if (signature === this.trashSignature) return;
+    this.trashSignature = signature;
+
+    const rendered = ids.slice(0, MAX_RENDERED_TRASH);
+    if (rendered.length === 0) {
+      this.trashMesh.thinInstanceCount = 0;
+      this.trashMesh.isVisible = false;
+      return;
+    }
+
+    const matrices = new Float32Array(rendered.length * 16);
+    rendered.forEach((id, i) => {
+      const t = trashPoints[id];
+      // Deterministic per-pile yaw/scale jitter from the id, so piles
+      // do not all look identical and never shimmer between syncs.
+      let hash = 0;
+      for (let c = 0; c < id.length; c++) hash = (hash * 31 + id.charCodeAt(c)) | 0;
+      const yaw = ((hash >>> 0) % 628) / 100;
+      const jitter = 0.85 + (((hash >>> 8) % 40) / 100);
+      const amountScale = 1.0 + Math.min(Math.max(t.amount, 0), 10) * 0.06;
+      const s = jitter * amountScale;
+      const matrix = Matrix.Compose(
+        new Vector3(s, s, s),
+        Quaternion.RotationYawPitchRoll(yaw, 0, 0),
+        new Vector3(t.pos.x, 0, t.pos.z)
+      );
+      matrix.copyToArray(matrices, i * 16);
+    });
+    this.trashMesh.isVisible = true;
+    this.trashMesh.thinInstanceSetBuffer('matrix', matrices, 16, false);
+    this.trashMesh.thinInstanceCount = rendered.length;
   }
 
   // Shared material cache to avoid per-entity material creation
