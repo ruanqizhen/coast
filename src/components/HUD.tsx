@@ -1,12 +1,13 @@
 import React from 'react';
 import { useGameState } from '../store/useGameState';
 import {
-  DollarSign, Calendar, Star, Users, Pause, Play, FastForward,
+  DollarSign, Calendar, Star, Users, Pause,
   Sun, CloudRain, Cloud, CloudLightning, PartyPopper,
   BarChart2, Beaker, Camera, Save, FolderOpen, Map, Landmark, Settings
 } from 'lucide-react';
 import type { WeatherType } from '../types';
 import { DataDashboard } from './DataDashboard';
+import { STAR_REQUIREMENTS } from '../config/constants';
 import { ResearchTechTree } from './ResearchTechTree';
 import { LoanPanel } from './LoanPanel';
 import { ExpansionPanel } from './ExpansionPanel';
@@ -34,6 +35,7 @@ export function HUD() {
   const day = useGameState(state => state.day);
   const month = useGameState(state => state.month);
   const stars = useGameState(state => state.stars);
+  const rating = useGameState(state => state.rating);
   const visitorsCount = useGameState(state => state.visitorsCount);
   const speed = useGameState(state => state.speed);
   const gamePaused = useGameState(state => state.gamePaused);
@@ -51,6 +53,10 @@ export function HUD() {
 
   const weatherCfg = WEATHER_CONFIG[weather] || WEATHER_CONFIG.sunny;
   const nextWeatherCfg = WEATHER_CONFIG[nextWeather] || WEATHER_CONFIG.cloudy;
+  // Satisfaction and the next star's requirements were invisible
+  // during play (rating only existed inside the data modal), so
+  // players had no visible goal or feedback loop.
+  const nextStar = stars < 5 ? STAR_REQUIREMENTS[stars] : null;
 
   const takeScreenshot = () => {
      window.dispatchEvent(new CustomEvent('onTakeScreenshot'));
@@ -62,7 +68,7 @@ export function HUD() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-    <div className="hud-panel" style={{ display: 'flex', gap: '12px', padding: '10px 20px', alignItems: 'center', flexWrap: 'wrap' }}>
+    <div className="hud-panel" style={{ display: 'flex', gap: '6px', padding: '8px 10px', alignItems: 'center', flexWrap: 'nowrap', maxWidth: '96vw', overflowX: 'auto', fontSize: 13 }}>
 
       {/* Money */}
       <div className="glass-pill" style={{
@@ -90,10 +96,17 @@ export function HUD() {
         </span>
       </div>
 
-      {/* Star Rating */}
-      <div className="glass-pill" style={{ color: '#F4A223', letterSpacing: 1 }}>
+      {/* Star Rating + satisfaction + next-star goal */}
+      <div className="glass-pill" style={{ color: '#F4A223', letterSpacing: 1 }}
+           title={nextStar ? `下一星需要: 满意度 ≥ ${nextStar.satisfactionMin} 且游客 ≥ ${nextStar.visitorMin}` : '已达到五星'}>
         <Star size={16} />
         <span style={{ fontSize: 13, fontWeight: 600 }}>{renderStars(stars)}</span>
+        <span style={{ fontSize: 12, color: 'inherit' }}>满意度 {rating}</span>
+        {nextStar && (
+          <span style={{ fontSize: 11, opacity: 0.75 }}>
+            下一星 ≥{nextStar.satisfactionMin}满意度·≥{nextStar.visitorMin}游客
+          </span>
+        )}
       </div>
 
       {/* Visitors */}
@@ -143,19 +156,20 @@ export function HUD() {
       {/* Separator */}
       <div style={{ width: '1px', height: '24px', background: 'var(--panel-border)', margin: '0 4px' }} />
 
-      {/* Speed Controls: Pause, ×1, ×2, ×4 */}
+      {/* Speed Controls: Pause, ×1, ×2, ×4 (text labels: the old
+          ×2/×4 buttons used the same icon and were indistinguishable) */}
       <div style={{ display: 'flex', gap: '4px' }}>
-        <button onClick={togglePause} className="speed-btn" style={{ background: gamePaused ? 'var(--primary-color)' : 'transparent' }}>
+        <button onClick={togglePause} className="speed-btn" title="暂停" style={{ background: gamePaused ? 'var(--primary-color)' : 'transparent' }}>
           <Pause size={16} />
         </button>
-        <button onClick={() => setSpeed(1)} className="speed-btn" style={{ background: !gamePaused && speed === 1 ? 'var(--primary-color)' : 'transparent' }}>
-          <Play size={16} />
+        <button onClick={() => setSpeed(1)} className="speed-btn" title="正常速度" style={{ background: !gamePaused && speed === 1 ? 'var(--primary-color)' : 'transparent' }}>
+          ×1
         </button>
-        <button onClick={() => setSpeed(2)} className="speed-btn" style={{ background: !gamePaused && speed === 2 ? 'var(--primary-color)' : 'transparent' }}>
-          <FastForward size={16} />
+        <button onClick={() => setSpeed(2)} className="speed-btn" title="2 倍速" style={{ background: !gamePaused && speed === 2 ? 'var(--primary-color)' : 'transparent' }}>
+          ×2
         </button>
-        <button onClick={() => setSpeed(4)} className="speed-btn" style={{ background: !gamePaused && speed === 4 ? 'var(--primary-color)' : 'transparent' }}>
-          <FastForward size={16} /><span style={{ fontSize: 10, marginLeft: -4 }}>4</span>
+        <button onClick={() => setSpeed(4)} className="speed-btn" title="4 倍速" style={{ background: !gamePaused && speed === 4 ? 'var(--primary-color)' : 'transparent' }}>
+          ×4
         </button>
       </div>
 
@@ -182,6 +196,11 @@ export function HUD() {
       <style>{`
         .hud-btn { cursor: pointer; transition: opacity 0.2s; }
         .hud-btn:hover { opacity: 0.85; }
+        /* Single-row HUD: pills must not shrink-wrap their text
+           vertically (playtest screenshot showed one character
+           per line); the panel scrolls horizontally instead. */
+        .glass-pill, .speed-btn { white-space: nowrap; flex-shrink: 0; }
+        .glass-pill { padding: 5px 10px; }
         .speed-btn { padding: 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; }
         .speed-btn:hover { opacity: 0.8; }
       `}</style>

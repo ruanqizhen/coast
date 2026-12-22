@@ -95,14 +95,17 @@ export const useGameState = create<GameState>((set, get) => ({
   nextWeather: 'cloudy',
   
   ticketMode: 'paid',
-  ticketPrice: 10,
+  ticketPrice: CONSTANTS.DEFAULT_TICKET_PRICE,
   loan: createDefaultLoan(),
   negativeSettlements: 0,
   bankrupt: false,
   currentMonthRevenue: 0,
   currentMonthExpenses: 0,
   historicalData: [],
-  monthlyResearchBudget: 500,
+  // $300/month = 30 research points: first tech in about a month.
+  // ($500 was a quarter of the scratch scenario's starting money,
+  // charged at the first month-end whether the player opted in or not.)
+  monthlyResearchBudget: 300,
   researchPoints: IS_DEBUG ? 1000 : 0,
   unlockedTechs: IS_DEBUG 
     ? ['thrill_1', 'thrill_2', 'gentle_1', 'gentle_2', 'service_1', 'service_2', 'service_3', 'ops_1', 'ops_2'] 
