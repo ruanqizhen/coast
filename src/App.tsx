@@ -26,10 +26,35 @@ export function App() {
   const selectedFacilityId = useParkState(state => state.selectedFacilityId);
   const selectedVisitorId = useParkState(state => state.selectedVisitorId);
   const isSaving = useGameState(state => state.isSaving);
-  const [showTitle, setShowTitle] = useState(() => {
-    try { return localStorage.getItem('coast_returning') !== 'true'; } catch { return true; }
+  // Returning players used to skip the title AND scenario selection
+  // and land in a fresh default park (their previous park was never
+  // loaded, and the 5-minute autosave would eventually overwrite
+  // it). Now everyone sees the title screen: returning players get
+  // one-click "continue last park" (most recent save/autosave) plus
+  // "choose a new scenario"; first-time players get "start game".
+  const [isReturning] = useState(() => {
+    try { return localStorage.getItem('coast_returning') === 'true'; } catch { return false; }
   });
+  const [showTitle, setShowTitle] = useState(true);
   const [showScenarioSelect, setShowScenarioSelect] = useState(false);
+  // Most recent save for the continue button; null = none found.
+  const [lastSave, setLastSave] = useState<SaveData | null>(null);
+  const [lastSaveLoading, setLastSaveLoading] = useState(isReturning);
+  // True once the player has actually entered a park (continue or
+  // scenario chosen). Autosave must not run before that: idling on
+  // the title screen would otherwise overwrite the previous park's
+  // autosave with the untouched default park.
+  const [gameEntered, setGameEntered] = useState(false);
+
+  useEffect(() => {
+    if (!isReturning) return;
+    let cancelled = false;
+    saveManager.loadLatest()
+      .then(data => { if (!cancelled) setLastSave(data); })
+      .catch(() => { if (!cancelled) setLastSave(null); })
+      .finally(() => { if (!cancelled) setLastSaveLoading(false); });
+    return () => { cancelled = true; };
+  }, [isReturning]);
   const [showTutorial, setShowTutorial] = useState(() => {
     try { return localStorage.getItem('coast_tutorial_done') !== 'true'; } catch { return true; }
   });
@@ -37,11 +62,11 @@ export function App() {
   // playtest showed visitors spawning and paying ticket income into
   // an empty park before the player had even chosen a scenario
   // (21 visitors / +$70 by game start), and those visitors carried
-  // into the scenario. Returning players skip the title and start
-  // immediately, as before.
-  const [gameStarted, setGameStarted] = useState(() => {
-    try { return localStorage.getItem('coast_returning') === 'true'; } catch { return false; }
-  });
+  // into the scenario. Everyone now lands on the title screen
+  // (returning players included), so this always starts false and
+  // flips true at the two park-entry points: "continue last park"
+  // and scenario selection.
+  const [gameStarted, setGameStarted] = useState(false);
 
   // ═══════════════════════════════════
   // Auto-save every 5 minutes (PRD §8.6)
@@ -81,9 +106,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!gameEntered) return;
     const autoSaveInterval = setInterval(doAutoSave, CONSTANTS.AUTO_SAVE_INTERVAL);
     return () => clearInterval(autoSaveInterval);
-  }, [doAutoSave]);
+  }, [doAutoSave, gameEntered]);
 
   // ═══════════════════════════════════
   // Worker Init
@@ -188,9 +214,8 @@ export function App() {
       });
     };
 
-    // Simulation starts only once a scenario is chosen (or
-    // immediately for returning players who skip the title).
-    // See gameStarted above.
+    // Simulation starts only once a park is entered (continue
+    // last park or scenario chosen). See gameStarted above.
     return () => {
       workerRef.current?.terminate();
     };
@@ -504,15 +529,44 @@ export function App() {
       {selectedVisitorId && <VisitorInfoCard />}
 
       {/* Title screen */}
-      {showTitle && <TitleScreen onStart={() => {
-        try { localStorage.setItem('coast_returning', 'true'); } catch {}
-        setShowTitle(false);
-        setShowScenarioSelect(true);
-      }} />}
+      {showTitle && <TitleScreen
+        returning={isReturning}
+        continueLoading={lastSaveLoading}
+        continueSummary={lastSave ? {
+          parkName: lastSave.park.name,
+          money: lastSave.park.money,
+          month: lastSave.park.date.month,
+          day: lastSave.park.date.day,
+          stars: lastSave.park.stars,
+        } : null}
+        onContinue={() => {
+          if (!lastSave) return;
+          setShowTitle(false);
+          setGameEntered(true);
+          setGameStarted(true);
+          // Reuse the same hydration path as loading from the
+          // save/load modal (store + worker LOAD_STATE + roads).
+          window.dispatchEvent(new CustomEvent('onGameLoaded', { detail: lastSave }));
+        }}
+        onStart={() => {
+          setShowTitle(false);
+          setShowScenarioSelect(true);
+        }}
+      />}
 
       {/* Scenario selection */}
-      {showScenarioSelect && <ScenarioSelect onSelect={(sc) => {
+      {showScenarioSelect && <ScenarioSelect
+        onBack={isReturning ? () => {
+          setShowScenarioSelect(false);
+          setShowTitle(true);
+        } : undefined}
+        onSelect={(sc) => {
         setShowScenarioSelect(false);
+        setGameEntered(true);
+        // Mark returning only once a scenario is actually chosen:
+        // closing the tab on the scenario screen used to mark the
+        // player as returning and skip it forever after.
+        try { localStorage.setItem('coast_returning', 'true'); } catch {}
         // Apply scenario conditions
         const gs = useGameState.getState();
         gs.setGridSize(sc.startGridSize);
@@ -529,7 +583,7 @@ export function App() {
           workerRef.current.postMessage({ type: 'SET_SCENARIO', payload: sc });
         }
         setGameStarted(true);
-      }} />}
+        }} />}
 
       {/* Bankruptcy game-over screen */}
       {useGameState(s => s.bankrupt) && <BankruptcyOverlay />}
