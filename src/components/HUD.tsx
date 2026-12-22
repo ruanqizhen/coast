@@ -30,6 +30,7 @@ function renderStars(stars: number): string {
 
 export function HUD() {
   const money = useGameState(state => state.money);
+  const unlimitedMoney = useGameState(state => state.unlimitedMoney);
   const negativeSettlements = useGameState(state => state.negativeSettlements);
   const bankrupt = useGameState(state => state.bankrupt);
   const day = useGameState(state => state.day);
@@ -72,12 +73,13 @@ export function HUD() {
 
       {/* Money */}
       <div className="glass-pill" style={{
-        color: money < 0 ? '#ff8a94' : 'var(--money-color)',
-        background: money < 0 ? 'rgba(232,72,85,0.28)' : undefined,
-        fontWeight: money < 0 ? 700 : undefined,
-      }}>
+        color: money < 0 && !unlimitedMoney ? '#ff8a94' : 'var(--money-color)',
+        background: money < 0 && !unlimitedMoney ? 'rgba(232,72,85,0.28)' : undefined,
+        fontWeight: money < 0 && !unlimitedMoney ? 700 : undefined,
+      }}
+           title={unlimitedMoney ? '沙盒模式：无限资金' : undefined}>
         <DollarSign size={16} />
-        {Math.round(money).toLocaleString()}
+        {unlimitedMoney ? '∞' : Math.round(money).toLocaleString()}
       </div>
 
       {/* Date */}

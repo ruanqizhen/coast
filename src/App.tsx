@@ -81,6 +81,7 @@ export function App() {
         name: gState.parkName,
         size: gState.gridSize,
         money: gState.money,
+        unlimitedMoney: gState.unlimitedMoney,
         date: { day: gState.day, month: gState.month },
         rating: gState.rating,
         stars: gState.stars,
@@ -349,6 +350,10 @@ export function App() {
          useGameState.setState({
             parkName: data.park.name || '我的海岸公园',
             money: data.park.money,
+            // Old sandbox saves have no flag and load as a normal
+            // $50,000 park (there is no reliable way to tell them
+            // apart from a tycoon park expanded to 128x128).
+            unlimitedMoney: data.park.unlimitedMoney ?? false,
             day: data.park.date.day,
             month: data.park.date.month,
             rating: data.park.rating,
@@ -570,6 +575,7 @@ export function App() {
         // Apply scenario conditions
         const gs = useGameState.getState();
         gs.setGridSize(sc.startGridSize);
+        gs.setUnlimitedMoney(!!sc.unlimitedMoney);
         gs.setInsolvencyState(0, false);
         if (sc.startLoan > 0) {
           gs.setLoan({ principal: sc.startLoan, monthlyRate: CONSTANTS.LOAN_MONTHLY_RATE, maxLoan: CONSTANTS.MAX_LOAN });

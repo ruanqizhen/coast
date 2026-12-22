@@ -6,6 +6,8 @@ import { createDefaultLoan, checkInsolvency } from '../engine/EconomySystem';
 interface GameState {
   // ── Core ──
   money: number;
+  /** Sandbox: balance is a sentinel that never moves; HUD shows ∞. */
+  unlimitedMoney: boolean;
   day: number;
   month: number;
   rating: number;
@@ -45,6 +47,7 @@ interface GameState {
 
   // ── Actions ──
   addMoney: (amount: number, reason?: string) => void;
+  setUnlimitedMoney: (unlimited: boolean) => void;
   deductMoney: (amount: number) => boolean;
   advanceDay: () => void;
   setSpeed: (speed: number) => void;
@@ -82,6 +85,7 @@ const IS_DEBUG = false;
 
 export const useGameState = create<GameState>((set, get) => ({
   money: IS_DEBUG ? 100000 : CONSTANTS.STARTING_MONEY,
+  unlimitedMoney: false,
   gridSize: CONSTANTS.GRID_SIZE,
   day: 1,
   month: 1,
@@ -120,8 +124,16 @@ export const useGameState = create<GameState>((set, get) => ({
   // updates (monthly settlement, shop COGS) ARE expenses. Previously
   // every positive amount counted as revenue and no negative amount
   // counted as an expense, so DataDashboard/history were plainly wrong.
+  setUnlimitedMoney: (unlimitedMoney) => set({ unlimitedMoney }),
+
+  // Sandbox (unlimitedMoney): the balance itself never moves — no
+  // build/road/staff/coaster/expansion cost, monthly settlement,
+  // shop COGS or loan repayment can drain it, and income/refunds do
+  // not inflate it — so it can never run out or go negative. The
+  // monthly revenue/expense counters still update, so the data
+  // dashboard and history keep showing what the park earns/spends.
   addMoney: (amount, reason) => set((state) => ({
-    money: state.money + amount,
+    money: state.unlimitedMoney ? state.money : state.money + amount,
     currentMonthRevenue: amount > 0 && reason !== 'loan' && reason !== 'demolish'
       ? state.currentMonthRevenue + amount
       : state.currentMonthRevenue,
@@ -132,6 +144,10 @@ export const useGameState = create<GameState>((set, get) => ({
 
   deductMoney: (amount) => {
     const state = get();
+    if (state.unlimitedMoney) {
+      set({ currentMonthExpenses: state.currentMonthExpenses + amount });
+      return true;
+    }
     if (state.money >= amount) {
       set({
         money: state.money - amount,
@@ -155,8 +171,9 @@ export const useGameState = create<GameState>((set, get) => ({
       // Research was deducted in full even when the park could not
       // pay (money went negative, full points still granted). Pay
       // only what is available; points scale with the amount paid.
-      const researchPaid = Math.min(
-        state.monthlyResearchBudget, Math.max(0, state.money));
+      const researchPaid = state.unlimitedMoney
+        ? state.monthlyResearchBudget
+        : Math.min(state.monthlyResearchBudget, Math.max(0, state.money));
       historicalData.push({
         monthIndex: state.month,
         revenue: state.currentMonthRevenue,
@@ -177,7 +194,7 @@ export const useGameState = create<GameState>((set, get) => ({
         currentMonthExpenses: 0,
         historicalData,
         researchPoints: rp,
-        money: state.money - researchPaid,
+        money: state.unlimitedMoney ? state.money : state.money - researchPaid,
       };
     }
     return { day: nextDay, month: nextMonth };

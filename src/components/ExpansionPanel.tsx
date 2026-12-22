@@ -10,7 +10,7 @@ interface Props {
 export function ExpansionPanel({ onClose }: Props) {
   const gridSize = useGameState(state => state.gridSize);
   const stars = useGameState(state => state.stars);
-  const money = useGameState(state => state.money);
+  const money = useGameState(state => state.unlimitedMoney ? Infinity : state.money);
   const setGridSize = useGameState(state => state.setGridSize);
   const deductMoney = useGameState(state => state.deductMoney);
   const addMessage = useGameState(state => state.addMessage);

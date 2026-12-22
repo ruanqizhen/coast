@@ -263,6 +263,8 @@ export interface SaveData {
     name: string;
     size: number;
     money: number;
+    /** Sandbox unlimited money; absent in saves from before it existed. */
+    unlimitedMoney?: boolean;
     date: { day: number; month: number };
     rating: number;
     stars: number;

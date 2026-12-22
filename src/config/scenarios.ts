@@ -4,6 +4,8 @@ export interface ScenarioDef {
   description: string;
   /** Starting conditions */
   startMoney: number;
+  /** True unlimited money (sandbox): balance never changes, HUD shows ∞. */
+  unlimitedMoney?: boolean;
   startGridSize: number;
   startLoan: number; // Initial loan principal
   /** Win conditions (all must be met) */
@@ -50,12 +52,16 @@ export const SCENARIOS: ScenarioDef[] = [
   },
 ];
 
-/** Sandbox mode: no win conditions */
+/** Sandbox mode: no win conditions, truly unlimited money.
+ * startMoney is only an internal sentinel balance (kept so saves,
+ * worker sync and money>=cost checks keep working unchanged);
+ * with unlimitedMoney set, addMoney/deductMoney never move it. */
 export const SANDBOX_MODE: ScenarioDef = {
   id: 'sandbox',
   name: '沙盒模式',
   description: '自由建造，无任何限制。尽情发挥你的创意。',
   startMoney: 50000,
+  unlimitedMoney: true,
   startGridSize: 128,
   startLoan: 0,
   winStars: 0,
