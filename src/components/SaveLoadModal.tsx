@@ -46,7 +46,10 @@ export function SaveLoadModal({ onClose }: SaveLoadModalProps) {
         staff: Object.values(pState.staff).map(s => ({ id: s.id, type: s.type, zone: s.patrolZone, pos: s.pos })),
         research: { monthlyBudget: gState.monthlyResearchBudget, accumulatedPoints: gState.researchPoints, unlocked: gState.unlockedTechs },
         visitors: Object.values(pState.visitors),
-        economy: { loan: gState.loan, historicalData: gState.historicalData },
+        economy: {
+            loan: gState.loan, historicalData: gState.historicalData,
+            negativeSettlements: gState.negativeSettlements, bankrupt: gState.bankrupt,
+        },
         weather: gState.weather,
         nextWeather: gState.nextWeather
     };
