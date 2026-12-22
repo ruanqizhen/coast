@@ -40,9 +40,10 @@ export class ExpansionSystem {
   /** Get all expansion stages */
   static getStages(): { size: number; starsRequired: number; cost: number }[] {
     return [
-      { size: 80, starsRequired: 0, cost: CONSTANTS.EXPANSION_COST },
+      { size: 64, starsRequired: 0, cost: CONSTANTS.EXPANSION_COST },
+      { size: 80, starsRequired: 3, cost: CONSTANTS.EXPANSION_COST },
       { size: 96, starsRequired: 3, cost: CONSTANTS.EXPANSION_COST },
-      { size: 112, starsRequired: 3, cost: CONSTANTS.EXPANSION_COST },
+      { size: 112, starsRequired: 5, cost: CONSTANTS.EXPANSION_COST },
       { size: 128, starsRequired: 5, cost: CONSTANTS.EXPANSION_COST },
     ];
   }
