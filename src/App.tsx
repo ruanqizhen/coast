@@ -12,6 +12,7 @@ import { VisitorInfoCard } from './components/VisitorInfoCard';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { TitleScreen } from './components/TitleScreen';
 import { ScenarioSelect } from './components/ScenarioSelect';
+import { BankruptcyOverlay } from './components/BankruptcyOverlay';
 import { saveManager } from './engine/SaveSystem';
 import { CONSTANTS } from './config/constants';
 import { FACILITIES } from './config/facilities';
@@ -25,13 +26,47 @@ export function App() {
   const selectedFacilityId = useParkState(state => state.selectedFacilityId);
   const selectedVisitorId = useParkState(state => state.selectedVisitorId);
   const isSaving = useGameState(state => state.isSaving);
-  const [showTitle, setShowTitle] = useState(() => {
-    try { return localStorage.getItem('coast_returning') !== 'true'; } catch { return true; }
+  // Returning players used to skip the title AND scenario selection
+  // and land in a fresh default park (their previous park was never
+  // loaded, and the 5-minute autosave would eventually overwrite
+  // it). Now everyone sees the title screen: returning players get
+  // one-click "continue last park" (most recent save/autosave) plus
+  // "choose a new scenario"; first-time players get "start game".
+  const [isReturning] = useState(() => {
+    try { return localStorage.getItem('coast_returning') === 'true'; } catch { return false; }
   });
+  const [showTitle, setShowTitle] = useState(true);
   const [showScenarioSelect, setShowScenarioSelect] = useState(false);
+  // Most recent save for the continue button; null = none found.
+  const [lastSave, setLastSave] = useState<SaveData | null>(null);
+  const [lastSaveLoading, setLastSaveLoading] = useState(isReturning);
+  // True once the player has actually entered a park (continue or
+  // scenario chosen). Autosave must not run before that: idling on
+  // the title screen would otherwise overwrite the previous park's
+  // autosave with the untouched default park.
+  const [gameEntered, setGameEntered] = useState(false);
+
+  useEffect(() => {
+    if (!isReturning) return;
+    let cancelled = false;
+    saveManager.loadLatest()
+      .then(data => { if (!cancelled) setLastSave(data); })
+      .catch(() => { if (!cancelled) setLastSave(null); })
+      .finally(() => { if (!cancelled) setLastSaveLoading(false); });
+    return () => { cancelled = true; };
+  }, [isReturning]);
   const [showTutorial, setShowTutorial] = useState(() => {
     try { return localStorage.getItem('coast_tutorial_done') !== 'true'; } catch { return true; }
   });
+  // The simulation must not run behind the title/scenario screens:
+  // playtest showed visitors spawning and paying ticket income into
+  // an empty park before the player had even chosen a scenario
+  // (21 visitors / +$70 by game start), and those visitors carried
+  // into the scenario. Everyone now lands on the title screen
+  // (returning players included), so this always starts false and
+  // flips true at the two park-entry points: "continue last park"
+  // and scenario selection.
+  const [gameStarted, setGameStarted] = useState(false);
 
   // ═══════════════════════════════════
   // Auto-save every 5 minutes (PRD §8.6)
@@ -46,6 +81,7 @@ export function App() {
         name: gState.parkName,
         size: gState.gridSize,
         money: gState.money,
+        unlimitedMoney: gState.unlimitedMoney,
         date: { day: gState.day, month: gState.month },
         rating: gState.rating,
         stars: gState.stars,
@@ -56,7 +92,10 @@ export function App() {
       staff: Object.values(pState.staff).map(s => ({ id: s.id, type: s.type, zone: s.patrolZone, pos: s.pos })),
       research: { monthlyBudget: gState.monthlyResearchBudget, accumulatedPoints: gState.researchPoints, unlocked: gState.unlockedTechs },
       visitors: Object.values(pState.visitors),
-      economy: { loan: gState.loan, historicalData: gState.historicalData },
+      economy: {
+        loan: gState.loan, historicalData: gState.historicalData,
+        negativeSettlements: gState.negativeSettlements, bankrupt: gState.bankrupt,
+      },
       weather: gState.weather,
       nextWeather: gState.nextWeather
     };
@@ -68,9 +107,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!gameEntered) return;
     const autoSaveInterval = setInterval(doAutoSave, CONSTANTS.AUTO_SAVE_INTERVAL);
     return () => clearInterval(autoSaveInterval);
-  }, [doAutoSave]);
+  }, [doAutoSave, gameEntered]);
 
   // ═══════════════════════════════════
   // Worker Init
@@ -130,6 +170,11 @@ export function App() {
         gState.setRating(payload);
       } else if (type === 'ECONOMY_UPDATE') {
         gState.addMoney(payload.amount, payload.reason);
+        // Bankruptcy is judged on the balance right after the
+        // monthly settlement deduction (see EconomySystem).
+        if (payload.reason === 'monthly') {
+          useGameState.getState().applyInsolvencyCheck();
+        }
         if (payload.amount > 0 && payload.reason) {
           const center = useGameState.getState().gridSize / 2 * CONSTANTS.CELL_SIZE;
           window.dispatchEvent(new CustomEvent('onIncomePopup', { detail: { amount: payload.amount, x: center, z: center } }));
@@ -170,13 +215,26 @@ export function App() {
       });
     };
 
-    // Explicitly start the simulation
-    workerRef.current.postMessage({ type: 'START' });
-
+    // Simulation starts only once a park is entered (continue
+    // last park or scenario chosen). See gameStarted above.
     return () => {
       workerRef.current?.terminate();
     };
-  }, []); 
+  }, []);
+
+  useEffect(() => {
+    if (gameStarted && workerRef.current) {
+      workerRef.current.postMessage({ type: 'START' });
+    }
+  }, [gameStarted]);
+
+  // Pause while the tutorial overlay is up so the park doesn't run
+  // unattended while a new player reads it.
+  useEffect(() => {
+    if (gameStarted && showTutorial && !showTitle && !showScenarioSelect) {
+      useGameState.setState({ gamePaused: true });
+    }
+  }, [gameStarted, showTutorial, showTitle, showScenarioSelect]);
 
   // Setup event listener for facility updates to update zustand
   useEffect(() => {
@@ -286,11 +344,16 @@ export function App() {
 
      const handleGameLoaded = (e: any) => {
          const data = e.detail;
-         
+         const wasBankrupt = useGameState.getState().bankrupt;
+
          // Hydrate useGameState
          useGameState.setState({
             parkName: data.park.name || '我的海岸公园',
             money: data.park.money,
+            // Old sandbox saves have no flag and load as a normal
+            // $50,000 park (there is no reliable way to tell them
+            // apart from a tycoon park expanded to 128x128).
+            unlimitedMoney: data.park.unlimitedMoney ?? false,
             day: data.park.date.day,
             month: data.park.date.month,
             rating: data.park.rating,
@@ -300,6 +363,14 @@ export function App() {
             speed: data.park.settings.speedMultiplier,
             loan: data.economy.loan,
             historicalData: data.economy.historicalData,
+            // Saves from before bankruptcy existed have neither field:
+            // they load solvent with a fresh grace count, even if the
+            // saved balance is negative (next settlement starts grace).
+            negativeSettlements: data.economy.negativeSettlements ?? 0,
+            bankrupt: data.economy.bankrupt ?? false,
+            // Bankruptcy paused the sim; loading a solvent save is
+            // the way out, so resume. A bankrupt save stays paused.
+            ...(wasBankrupt && !data.economy.bankrupt ? { gamePaused: false } : {}),
             monthlyResearchBudget: data.research.monthlyBudget,
             researchPoints: data.research.accumulatedPoints,
             unlockedTechs: data.research.unlocked,
@@ -395,6 +466,7 @@ export function App() {
 
   // Sync state to worker when paused/speed changes
   useEffect(() => {
+    if (!gameStarted) return;
     if (workerRef.current) {
       if (gamePaused) {
         workerRef.current.postMessage({ type: 'STOP' });
@@ -404,7 +476,7 @@ export function App() {
     }
     // Sync speed to SceneManager for day/night cycle
     window.dispatchEvent(new CustomEvent('onSpeedChange', { detail: gamePaused ? 0 : speed }));
-  }, [speed, gamePaused]);
+  }, [speed, gamePaused, gameStarted]);
 
   // Sync facilities to worker
   useEffect(() => {
@@ -462,18 +534,49 @@ export function App() {
       {selectedVisitorId && <VisitorInfoCard />}
 
       {/* Title screen */}
-      {showTitle && <TitleScreen onStart={() => {
-        try { localStorage.setItem('coast_returning', 'true'); } catch {}
-        setShowTitle(false);
-        setShowScenarioSelect(true);
-      }} />}
+      {showTitle && <TitleScreen
+        returning={isReturning}
+        continueLoading={lastSaveLoading}
+        continueSummary={lastSave ? {
+          parkName: lastSave.park.name,
+          money: lastSave.park.money,
+          month: lastSave.park.date.month,
+          day: lastSave.park.date.day,
+          stars: lastSave.park.stars,
+        } : null}
+        onContinue={() => {
+          if (!lastSave) return;
+          setShowTitle(false);
+          setGameEntered(true);
+          setGameStarted(true);
+          // Reuse the same hydration path as loading from the
+          // save/load modal (store + worker LOAD_STATE + roads).
+          window.dispatchEvent(new CustomEvent('onGameLoaded', { detail: lastSave }));
+        }}
+        onStart={() => {
+          setShowTitle(false);
+          setShowScenarioSelect(true);
+        }}
+      />}
 
       {/* Scenario selection */}
-      {showScenarioSelect && <ScenarioSelect onSelect={(sc) => {
+      {showScenarioSelect && <ScenarioSelect
+        onBack={isReturning ? () => {
+          setShowScenarioSelect(false);
+          setShowTitle(true);
+        } : undefined}
+        onSelect={(sc) => {
         setShowScenarioSelect(false);
+        setGameEntered(true);
+        // Mark returning only once a scenario is actually chosen:
+        // closing the tab on the scenario screen used to mark the
+        // player as returning and skip it forever after.
+        try { localStorage.setItem('coast_returning', 'true'); } catch {}
         // Apply scenario conditions
         const gs = useGameState.getState();
         gs.setGridSize(sc.startGridSize);
+        gs.setUnlimitedMoney(!!sc.unlimitedMoney);
+        gs.setInsolvencyState(0, false);
         if (sc.startLoan > 0) {
           gs.setLoan({ principal: sc.startLoan, monthlyRate: CONSTANTS.LOAN_MONTHLY_RATE, maxLoan: CONSTANTS.MAX_LOAN });
         }
@@ -485,10 +588,14 @@ export function App() {
         if (workerRef.current) {
           workerRef.current.postMessage({ type: 'SET_SCENARIO', payload: sc });
         }
-      }} />}
+        setGameStarted(true);
+        }} />}
+
+      {/* Bankruptcy game-over screen */}
+      {useGameState(s => s.bankrupt) && <BankruptcyOverlay />}
 
       {/* Tutorial overlay */}
-      {!showTitle && !showScenarioSelect && showTutorial && <TutorialOverlay onClose={() => setShowTutorial(false)} />}
+      {!showTitle && !showScenarioSelect && showTutorial && <TutorialOverlay onClose={() => { setShowTutorial(false); useGameState.setState({ gamePaused: false }); }} />}
 
       {/* Auto-save indicator */}
       {isSaving && (

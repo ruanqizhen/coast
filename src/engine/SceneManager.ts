@@ -8,6 +8,8 @@ import { SoundManager } from './SoundManager';
 import { LODManager } from './LODManager';
 import { VisualEffectsManager } from './VisualEffectsManager';
 import { useParkState } from '../store/useParkState';
+import { useGameState } from '../store/useGameState';
+import { FACILITIES } from '../config/facilities';
 
 export class SceneManager {
   private _canvas: HTMLCanvasElement;
@@ -42,16 +44,30 @@ export class SceneManager {
     // Sky background
     this.scene.clearColor = new Color4(0.53, 0.81, 0.98, 1.0); // Sky blue
 
-    // Camera — isometric-style top-down view
-    const gridCenter = (CONSTANTS.GRID_SIZE * CONSTANTS.CELL_SIZE) / 2;
+    // Camera — isometric-style top-down view. Center on the actual
+    // park size: scenarios start at 48/64/80/128 cells, and the old
+    // hardcoded 64-cell center left smaller parks shoved into a
+    // corner of the screen (playtest: scratch 48x48 park sat left
+    // of center with the entrance under the build bar).
+    const startGridSize = useGameState.getState().gridSize;
+    const gridCenter = (startGridSize * CONSTANTS.CELL_SIZE) / 2;
     this.camera = new ArcRotateCamera(
       'camera',
       -Math.PI / 2,   // alpha: look from south
       Math.PI / 3,    // beta: ~60° angle (more isometric)
-      120,            // radius: zoom level
+      startGridSize * 2.1, // radius scales with park, with margin for HUD/build bar
       new Vector3(gridCenter, 0, gridCenter),
       this.scene
     );
+    let lastGridSize = startGridSize;
+    useGameState.subscribe((state) => {
+      if (state.gridSize !== lastGridSize) {
+        lastGridSize = state.gridSize;
+        const center = (state.gridSize * CONSTANTS.CELL_SIZE) / 2;
+        this.camera.setTarget(new Vector3(center, 0, center));
+        this.camera.radius = state.gridSize * 2.1;
+      }
+    });
     this.camera.attachControl(this._canvas, true);
     this.camera.lowerRadiusLimit = 20;
     this.camera.upperRadiusLimit = 300;
@@ -229,11 +245,26 @@ export class SceneManager {
             if (targetId) {
                 if (targetId.startsWith('fac_')) {
                     pState.selectFacility(targetId);
-                    pState.selectVisitor(null);
                 } else if (targetId.startsWith('vis_')) {
                     pState.selectVisitor(targetId);
-                    pState.selectFacility(null);
                 }
+            } else if (pickResult.pickedPoint) {
+                // Ground-footprint fallback: mesh picking alone proved
+                // unreliable in playtest (clicking a merry-go-round
+                // across a grid scan never opened its info card, so
+                // demolish/pricing were unreachable). Clicking anywhere
+                // on a facility's footprint cells selects it.
+                const gx = Math.floor(pickResult.pickedPoint.x / CONSTANTS.CELL_SIZE);
+                const gz = Math.floor(pickResult.pickedPoint.z / CONSTANTS.CELL_SIZE);
+                const fac = pState.facilities.find(f => {
+                    const def = FACILITIES[f.typeId];
+                    if (!def) return false;
+                    const rotated = f.rotation === 90 || f.rotation === 270;
+                    const sx = rotated ? def.sizeZ : def.sizeX;
+                    const sz = rotated ? def.sizeX : def.sizeZ;
+                    return gx >= f.x && gx < f.x + sx && gz >= f.z && gz < f.z + sz;
+                });
+                pState.selectFacility(fac ? fac.instanceId : null);
             } else {
                 // Clicked ground or nothing
                 pState.selectFacility(null);

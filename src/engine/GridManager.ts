@@ -28,6 +28,7 @@ export class GridManager {
   private lastRejectMessageAt: number = 0;
   private isDraggingRoad: boolean = false;
   private roadDragCells: Set<string> = new Set();
+  private lastRoadCell: { x: number; z: number } | null = null;
   private dragStartGrid: { x: number, z: number } | null = null;
 
   constructor(scene: Scene) {
@@ -260,19 +261,28 @@ export class GridManager {
         case PointerEventTypes.POINTERMOVE: {
           const canvas = this.scene.getEngine().getRenderingCanvas();
 
-          // Road drag painting
+          // Road drag painting. Interpolate cells between the last
+          // and current pointer cell: pointermove events are sampled,
+          // so a fast drag used to leave a dashed, disconnected road.
           if (this.isDraggingRoad) {
             const gp = getGroundPoint();
             if (gp) {
               const gridX = Math.floor(gp.x / CONSTANTS.CELL_SIZE);
               const gridZ = Math.floor(gp.z / CONSTANTS.CELL_SIZE);
-              const key = `${gridX},${gridZ}`;
-              if (!this.roadDragCells.has(key) && this.isPlacementValid(gridX, gridZ, state)) {
-                this.roadDragCells.add(key);
-                window.dispatchEvent(new CustomEvent('onRoadPlaced', {
-                  detail: { type: state.selectedFacilityToPlace, x: gridX, z: gridZ }
-                }));
+              const from = this.lastRoadCell ?? { x: gridX, z: gridZ };
+              const steps = Math.max(Math.abs(gridX - from.x), Math.abs(gridZ - from.z));
+              for (let i = 0; i <= steps; i++) {
+                const cx = steps === 0 ? gridX : Math.round(from.x + ((gridX - from.x) * i) / steps);
+                const cz = steps === 0 ? gridZ : Math.round(from.z + ((gridZ - from.z) * i) / steps);
+                const key = `${cx},${cz}`;
+                if (!this.roadDragCells.has(key) && this.isPlacementValid(cx, cz, useParkState.getState())) {
+                  this.roadDragCells.add(key);
+                  window.dispatchEvent(new CustomEvent('onRoadPlaced', {
+                    detail: { type: state.selectedFacilityToPlace, x: cx, z: cz }
+                  }));
+                }
               }
+              this.lastRoadCell = { x: gridX, z: gridZ };
             }
             if (canvas) canvas.style.cursor = 'crosshair';
             break;
@@ -349,6 +359,7 @@ export class GridManager {
               const gridX = Math.floor(gp.x / CONSTANTS.CELL_SIZE);
               const gridZ = Math.floor(gp.z / CONSTANTS.CELL_SIZE);
               this.roadDragCells.add(`${gridX},${gridZ}`);
+              this.lastRoadCell = { x: gridX, z: gridZ };
               window.dispatchEvent(new CustomEvent('onRoadPlaced', {
                 detail: { type: state.selectedFacilityToPlace, x: gridX, z: gridZ }
               }));
@@ -428,6 +439,7 @@ export class GridManager {
         case PointerEventTypes.POINTERUP: {
             if (this.isDraggingRoad) {
               this.isDraggingRoad = false;
+              this.lastRoadCell = null;
               const canvas = this.scene.getEngine().getRenderingCanvas();
               if (canvas) {
                 this.scene.activeCamera?.attachControl(canvas, true);

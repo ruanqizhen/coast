@@ -3,6 +3,7 @@ import { useParkState } from '../store/useParkState';
 import { useGameState } from '../store/useGameState';
 import { FACILITIES } from '../config/facilities';
 import { requiresRoadAccess } from '../engine/placementRules';
+import { CONSTANTS } from '../config/constants';
 import type { FacilityType, Category } from '../types';
 import {
   DollarSign, X, Check, Lock,
@@ -85,7 +86,8 @@ export function BuildBar() {
   const toggleCoasterBuilder = useParkState(state => state.toggleCoasterBuilder);
   const clearCoasterPieces = useParkState(state => state.clearCoasterPieces);
 
-  const money = useGameState(state => state.money);
+  // Sandbox money is unlimited: afford checks must never lock a card.
+  const money = useGameState(state => state.unlimitedMoney ? Infinity : state.money);
   const unlockedTechs = useGameState(state => state.unlockedTechs);
   const stars = useGameState(state => state.stars);
 
@@ -163,6 +165,7 @@ export function BuildBar() {
                     : '无需连路'}
                 </span>
               )}
+          {!isRoad && <span style={{ fontSize: 12, opacity: 0.7 }}>按 R 旋转 · 右键取消</span>}
         </div>
         {isRoad ? (
           <>
@@ -222,6 +225,9 @@ export function BuildBar() {
                     ? <div className="build-card-locked-text">★{s.requiresStars} 解锁</div>
                     : <div className="build-card-price"><DollarSign size={11} />{s.buildCost}</div>
                   }
+                  {!isLocked && (
+                    <div style={{ fontSize: 10, opacity: 0.65 }}>月薪 ${CONSTANTS.STAFF_SALARY[s.id]}/月</div>
+                  )}
                 </button>
               );
             })
@@ -258,6 +264,9 @@ export function BuildBar() {
                     ? <div className="build-card-locked-text">{!techMet ? '技术未解锁' : `★${f.requiresStars} 解锁`}</div>
                     : <div className="build-card-price"><DollarSign size={11} />{f.buildCost}</div>
                   }
+                  {!isLocked && f.monthlyUpkeep > 0 && (
+                    <div style={{ fontSize: 10, opacity: 0.65 }}>维护 ${f.monthlyUpkeep}/月</div>
+                  )}
                 </button>
               );
             })
